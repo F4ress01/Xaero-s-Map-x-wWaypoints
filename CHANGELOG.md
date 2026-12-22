@@ -2,6 +2,7 @@
 
 ## 1.0.0
 
+- Markers now sync after changing dimension, and always go to the world the player is in.
 - Initial release of **Xaero's Map x wWaypoints** by **F4ress**.
 - Real-time client-side sync from **wWaypoints** v11 JSON files (`items` and `v11Clumps`) to **Xaero's Minimap** and **Xaero's World Map**.
 - Added world/server and dimension isolation (singleplayer, multiplayer, Overworld, Nether, End).

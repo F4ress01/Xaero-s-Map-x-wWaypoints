@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -88,6 +89,9 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     private volatile long lastConfigModified = -1L;
     private volatile String lastAppliedPrefix = DEFAULT_WAYPOINT_PREFIX;
 
+    private Object lastClientWorld;
+    private Object lastXaeroWorld;
+
     @Override
     public void onInitializeClient() {
         LOGGER.info("[{}] Initializing...", LOG_NAME);
@@ -108,7 +112,29 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) ->
                 scheduleFullSync("world join"));
 
+        ClientTickEvents.END_CLIENT_TICK.register(this::syncOnWorldChange);
+
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> stopWatcherDaemon());
+    }
+
+    private void syncOnWorldChange(Minecraft client) {
+        Object xaeroWorld = null;
+        try {
+            MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
+            if (session != null && session.getWorldManager() != null) {
+                xaeroWorld = session.getWorldManager().getAutoWorld();
+            }
+        } catch (NoClassDefFoundError | NoSuchMethodError e) {
+            return;
+        }
+        if (client.level == lastClientWorld && xaeroWorld == lastXaeroWorld) {
+            return;
+        }
+        lastClientWorld = client.level;
+        lastXaeroWorld = xaeroWorld;
+        if (client.level != null && xaeroWorld != null) {
+            scheduleFullSync("world change");
+        }
     }
 
     private void startWatcherDaemon() {
@@ -716,6 +742,10 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             return;
         }
 
+        if (!normalizeDimension(client.level.dimension().identifier().toString()).equals(activeDim)) {
+            return;
+        }
+
         boolean shouldAdd = cfg.isEnabled() && cfg.isDimensionAllowed(activeDim);
         if (!shouldAdd && !cfg.isRemoveSyncedWhenDisabled()) {
             return;
@@ -737,7 +767,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 return;
             }
 
-            MinimapWorld currentWorld = worldManager.getCurrentWorld();
+            MinimapWorld currentWorld = worldManager.getAutoWorld();
             if (currentWorld == null) {
                 LOGGER.debug("[{}] No active MinimapWorld in Xaero.", LOG_NAME);
                 return;
