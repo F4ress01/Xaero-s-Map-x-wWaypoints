@@ -1,6 +1,35 @@
 # Xaero's Map x wWaypoints
 
-A lightweight client-side mod for **Minecraft 1.21.11 (Fabric)** that automatically syncs your **wWaypoints** markers to **Xaero's Minimap** and **Xaero's World Map** in real time.
+A lightweight client-side mod for **Minecraft Fabric (1.20 – 26.4)** that automatically syncs your **wWaypoints** markers to **Xaero's Minimap** and **Xaero's World Map** in real time.
+
+## Supported Versions
+
+Supports **all 24 Minecraft versions** where both **wWaypoints** and **Xaero's Minimap** are available on Fabric (`1.21.2` is the only gap, as Xaero's Minimap was never released for it).
+
+| Minecraft Version | Java | Mod File |
+| :--- | :---: | :--- |
+| **26.4 – 26.4.1** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.4.jar` |
+| **26.3** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.3.jar` |
+| **26.2** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.2.jar` |
+| **26.1 – 26.1.2** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.1.2.jar` |
+| **1.21.11** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.11.jar` |
+| **1.21.10** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.10.jar` |
+| **1.21.9** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.9.jar` |
+| **1.21.8** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.8.jar` |
+| **1.21.7** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.7.jar` |
+| **1.21.6** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.6.jar` |
+| **1.21.5** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.5.jar` |
+| **1.21.4** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.4.jar` |
+| **1.21.3** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.3.jar` |
+| **1.21.1** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.1.jar` |
+| **1.21** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.jar` |
+| **1.20.6** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.6.jar` |
+| **1.20.5** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.5.jar` |
+| **1.20.4** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.4.jar` |
+| **1.20.3** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.3.jar` |
+| **1.20.2** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.2.jar` |
+| **1.20.1** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.1.jar` |
+| **1.20** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.jar` |
 
 ## Features
 
@@ -13,8 +42,7 @@ A lightweight client-side mod for **Minecraft 1.21.11 (Fabric)** that automatica
 
 ## Requirements
 
-- **Minecraft** `1.21.11`
-- **Fabric Loader** `>= 0.18.4`
+- **Fabric Loader**
 - **Fabric API**
 - **wWaypoints** (by wSmoothie)
 - **Xaero's Minimap**
@@ -23,7 +51,7 @@ A lightweight client-side mod for **Minecraft 1.21.11 (Fabric)** that automatica
 ## Installation
 
 1. Make sure **Fabric Loader**, **Fabric API**, **wWaypoints**, and **Xaero's Minimap** (plus **Xaero's World Map**, if you use it) are installed in your `mods` folder.
-2. Download the latest `xaeros-map-x-wwaypoints-*.jar` file.
+2. Download the `.jar` matching your Minecraft version from the table above.
 3. Place the `.jar` into your Minecraft `mods` folder (for example, `.minecraft/mods/` or your launcher profile's `mods` folder).
 4. Launch the game and join a world or server — your wWaypoints markers will sync automatically.
 
@@ -36,7 +64,7 @@ A lightweight client-side mod for **Minecraft 1.21.11 (Fabric)** that automatica
 ## Troubleshooting
 
 - **My waypoints aren't showing up**
-  - Make sure you are using **wWaypoints** (with saved waypoints inside your current world/server) and **Xaero's Minimap** on Minecraft `1.21.11`.
+  - Make sure you downloaded the `.jar` matching your Minecraft version and have both **wWaypoints** (with saved waypoints in your current world/server) and **Xaero's Minimap** installed.
   - Check your game log (`latest.log`) for lines starting with `[Xaero's Map x wWaypoints]`.
 - **I only want to hide a synced waypoint**
   - Hide it inside wWaypoints — the mod syncs hidden state automatically.

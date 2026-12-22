@@ -3,7 +3,35 @@ plugins {
     id 'java'
 }
 
-version = project.mod_version
+// Load per-version settings from versions/<target_mc>.properties
+def targetMc = project.findProperty('target_mc')?.toString() ?: '1.21.11'
+def versionPropsFile = file("versions/${targetMc}.properties")
+if (!versionPropsFile.exists()) {
+    throw new GradleException("Unknown target_mc='${targetMc}'. Missing ${versionPropsFile.path}")
+}
+def versionProps = new Properties()
+versionPropsFile.withInputStream { versionProps.load(it) }
+
+def mcVersion = versionProps.getProperty('minecraft_version')
+def mcDependency = versionProps.getProperty('minecraft_dependency')
+def yarnMappings = versionProps.getProperty('yarn_mappings')
+def fabricApiVersion = versionProps.getProperty('fabric_api_version')
+def xaeroModrinth = versionProps.getProperty('xaero_minimap_modrinth')
+def minLoaderVersion = versionProps.getProperty('min_loader_version') ?: '0.16.5'
+def javaVersion = (versionProps.getProperty('java_version') ?: '21').toInteger()
+def apiFlavor = versionProps.getProperty('api_flavor') ?: 'hud'
+
+if (apiFlavor == 'legacy') {
+    sourceSets {
+        main {
+            java {
+                setSrcDirs(['src/legacy/java'])
+            }
+        }
+    }
+}
+
+version = "${project.mod_version}+mc${mcVersion}"
 group = project.maven_group
 
 base {
@@ -11,7 +39,6 @@ base {
 }
 
 repositories {
-    // Repozytorium Maven Modrinth (wyłącznie dla grupy maven.modrinth)
     exclusiveContent {
         forRepository {
             maven {
@@ -23,61 +50,45 @@ repositories {
             includeGroup "maven.modrinth"
         }
     }
-
-    // Opcjonalna alternatywa: oficjalne repozytorium Xaero
-    // maven {
-    //     name = "Xaero's Maven"
-    //     url = "https://chocolateminecraft.com/maven"
-    // }
 }
 
 dependencies {
-    // Minecraft, Yarn i Fabric Loader
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    mappings "net.fabricmc:yarn:${yarnMappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
-    // Fabric API (zdarzenia cyklu życia klienta i dołączenia do świata)
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 
-    // Xaero's Minimap jako modCompileOnly (nie pakujemy JAR-a do naszego moda)
-    // Modrinth Maven wymaga formatu: maven.modrinth:<project-id>:<version-id>
-    // Odpowiada wersji: 25.3.2_Fabric_1.21.11
-    modCompileOnly "maven.modrinth:${project.xaero_minimap_modrinth}"
-
-    // Alternatywnie, jeśli chcesz testować w środowisku deweloperskim (runClient):
-    // modLocalRuntime "maven.modrinth:${project.xaero_minimap_modrinth}"
-
-    // UWAGA: Ze względu na licencję All Rights Reserved modu wWaypoints (by wSmoothie)
-    // NIE dodajemy go jako zależności kompilacyjnej ani nie dekompilujemy jego JAR-a.
-    // Komunikacja odbywa się wyłącznie poprzez obserwację plików zapisu JSON na dysku.
+    // Xaero's Minimap from Modrinth Maven (compile-only, not bundled)
+    modCompileOnly "maven.modrinth:${xaeroModrinth}"
 }
 
 processResources {
     inputs.property "version", project.version
-    inputs.property "minecraft_version", project.minecraft_version
-    inputs.property "loader_version", project.loader_version
+    inputs.property "minecraft_dependency", mcDependency
+    inputs.property "min_loader_version", minLoaderVersion
+    inputs.property "java_version", javaVersion
 
     filesMatching("fabric.mod.json") {
         expand(
             "version": project.version,
-            "minecraft_version": project.minecraft_version,
-            "loader_version": project.loader_version
+            "minecraft_dependency": mcDependency,
+            "min_loader_version": minLoaderVersion,
+            "java_version": javaVersion
         )
     }
 }
 
 java {
-    // Minecraft 1.21.11 wymaga Javy 21
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(Math.max(javaVersion, 21))
     }
     withSourcesJar()
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = "UTF-8"
-    options.release = 21
+    options.release = javaVersion
 }
 
 jar {

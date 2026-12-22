@@ -1,0 +1,775 @@
+package pl.xaerosmapxwwaypoints;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.world.level.storage.LevelResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import xaero.common.minimap.waypoints.Waypoint;
+import xaero.hud.minimap.BuiltInHudModules;
+import xaero.hud.minimap.module.MinimapSession;
+import xaero.hud.minimap.waypoint.set.WaypointSet;
+import xaero.hud.minimap.world.MinimapWorld;
+import xaero.hud.minimap.world.MinimapWorldManager;
+import xaero.hud.minimap.world.io.MinimapWorldManagerIO;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.ClosedWatchServiceException;
+import java.nio.file.FileSystems;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Main client entrypoint for Xaero's Map x wWaypoints (unobfuscated Minecraft 26.x / Fabric).
+ */
+public class XaerosMapXWWaypointsClient implements ClientModInitializer {
+
+    public static final String MOD_ID = "xaeros_map_x_wwaypoints";
+    public static final String LOG_NAME = "Xaero's Map x wWaypoints";
+    private static final Logger LOGGER = LoggerFactory.getLogger(LOG_NAME);
+
+    private static final String WAYPOINT_PREFIX = "[wWP] ";
+    private static final boolean INCLUDE_CLUMPS = true;
+    private static final long DEBOUNCE_MILLIS = 350L;
+    private static final int DEFAULT_XAERO_COLOR = 10;
+    private static final int MAX_READ_RETRIES = 3;
+
+    private static final int[][] XAERO_PALETTE_RGB = new int[][]{
+            {0, 0, 0},
+            {0, 0, 170},
+            {0, 170, 0},
+            {0, 170, 170},
+            {170, 0, 0},
+            {170, 0, 170},
+            {255, 170, 0},
+            {170, 170, 170},
+            {85, 85, 85},
+            {85, 85, 255},
+            {85, 255, 85},
+            {85, 255, 255},
+            {255, 85, 85},
+            {255, 85, 255},
+            {255, 255, 85},
+            {255, 255, 255}
+    };
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private WatchService watchService;
+    private Thread watcherThread;
+    private ScheduledExecutorService debounceExecutor;
+    private ScheduledFuture<?> pendingSyncTask;
+    private final Map<WatchKey, Path> registeredDirs = Collections.synchronizedMap(new HashMap<>());
+    private volatile Path worldsRoot;
+
+    @Override
+    public void onInitializeClient() {
+        LOGGER.info("[{}] Initializing...", LOG_NAME);
+
+        Path runDir = FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
+        this.worldsRoot = runDir.resolve("wwaypoints").resolve("Worlds").normalize();
+
+        if (!Files.exists(worldsRoot)) {
+            LOGGER.info("[{}] Directory {} does not exist yet — it will be attached automatically once created.",
+                    LOG_NAME, worldsRoot);
+        }
+
+        startWatcherDaemon();
+
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) ->
+                scheduleFullSync("world join"));
+
+        ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> stopWatcherDaemon());
+    }
+
+    private void startWatcherDaemon() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+
+        this.debounceExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread t = new Thread(runnable, "xaeros-map-x-wwaypoints-debounce");
+            t.setDaemon(true);
+            return t;
+        });
+
+        this.watcherThread = new Thread(this::runWatchLoop, "xaeros-map-x-wwaypoints-watcher");
+        this.watcherThread.setDaemon(true);
+        this.watcherThread.start();
+    }
+
+    private void stopWatcherDaemon() {
+        if (!running.compareAndSet(true, false)) {
+            return;
+        }
+        LOGGER.info("[{}] Stopping wWaypoints file watcher...", LOG_NAME);
+
+        if (pendingSyncTask != null) {
+            pendingSyncTask.cancel(false);
+        }
+        if (debounceExecutor != null) {
+            debounceExecutor.shutdownNow();
+        }
+        if (watchService != null) {
+            try {
+                watchService.close();
+            } catch (IOException e) {
+                LOGGER.debug("[{}] Error closing WatchService: {}", LOG_NAME, e.getMessage());
+            }
+        }
+        if (watcherThread != null) {
+            watcherThread.interrupt();
+        }
+    }
+
+    private void runWatchLoop() {
+        try {
+            this.watchService = FileSystems.getDefault().newWatchService();
+
+            registerAvailableRoot();
+            while (running.get() && registeredDirs.isEmpty()) {
+                Thread.sleep(2000L);
+                registerAvailableRoot();
+            }
+
+            while (running.get()) {
+                WatchKey key;
+                try {
+                    key = watchService.poll(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    if (!running.get()) {
+                        break;
+                    }
+                    continue;
+                }
+
+                if (key == null) {
+                    registerAvailableRoot();
+                    continue;
+                }
+
+                Path dir = registeredDirs.get(key);
+                if (dir == null) {
+                    key.reset();
+                    continue;
+                }
+
+                boolean shouldSync = false;
+                for (WatchEvent<?> event : key.pollEvents()) {
+                    WatchEvent.Kind<?> kind = event.kind();
+                    if (kind == StandardWatchEventKinds.OVERFLOW) {
+                        shouldSync = true;
+                        continue;
+                    }
+
+                    @SuppressWarnings("unchecked")
+                    WatchEvent<Path> pathEvent = (WatchEvent<Path>) event;
+                    Path child = dir.resolve(pathEvent.context());
+
+                    if (isIgnoredPath(child)) {
+                        continue;
+                    }
+
+                    if (kind == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        registerRecursively(child);
+                        shouldSync = true;
+                        continue;
+                    }
+
+                    String fileName = child.getFileName().toString().toLowerCase(Locale.ROOT);
+                    if (fileName.endsWith(".json")) {
+                        LOGGER.debug("[{}] Detected {} on file: {}", LOG_NAME, kind.name(), child);
+                        shouldSync = true;
+                    }
+                }
+
+                if (!key.reset()) {
+                    registeredDirs.remove(key);
+                }
+
+                if (shouldSync) {
+                    scheduleFullSync("JSON file changed");
+                }
+            }
+        } catch (ClosedWatchServiceException ignored) {
+            // Normal shutdown when closing the game client
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            LOGGER.error("[{}] Critical WatchService error: {}", LOG_NAME, e.getMessage(), e);
+        }
+    }
+
+    private void registerAvailableRoot() {
+        if (worldsRoot != null && Files.isDirectory(worldsRoot)) {
+            registerRecursively(worldsRoot);
+        }
+    }
+
+    private void registerRecursively(Path start) {
+        if (isIgnoredPath(start)) {
+            return;
+        }
+        try {
+            Files.walkFileTree(start, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (isIgnoredPath(dir)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    if (registeredDirs.containsValue(dir)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    try {
+                        WatchKey key = dir.register(
+                                watchService,
+                                StandardWatchEventKinds.ENTRY_CREATE,
+                                StandardWatchEventKinds.ENTRY_MODIFY,
+                                StandardWatchEventKinds.ENTRY_DELETE
+                        );
+                        registeredDirs.put(key, dir);
+                        LOGGER.info("[{}] Watching directory: {}", LOG_NAME, dir);
+                    } catch (IOException e) {
+                        LOGGER.warn("[{}] Failed to register directory {}: {}", LOG_NAME, dir, e.getMessage());
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            LOGGER.warn("[{}] Error scanning directory {}: {}", LOG_NAME, start, e.getMessage());
+        }
+    }
+
+    private static boolean isIgnoredPath(Path path) {
+        for (Path part : path) {
+            String segment = part.toString().toLowerCase(Locale.ROOT);
+            if (segment.equals("backups") || segment.equals("config")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private synchronized void scheduleFullSync(String reason) {
+        if (!running.get() || debounceExecutor == null || debounceExecutor.isShutdown()) {
+            return;
+        }
+        if (pendingSyncTask != null && !pendingSyncTask.isDone()) {
+            pendingSyncTask.cancel(false);
+        }
+        pendingSyncTask = debounceExecutor.schedule(() -> readAndDispatch(reason), DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    private void readAndDispatch(String reason) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) {
+            return;
+        }
+
+        client.execute(() -> {
+            if (client.level == null) {
+                return;
+            }
+            WorldTarget target = resolveActiveWorldTarget(client);
+            String activeDim = normalizeDimension(client.level.dimension().identifier().toString());
+
+            debounceExecutor.execute(() -> {
+                List<ParsedWaypoint> parsed = collectWaypointsForWorld(target, activeDim);
+                client.execute(() -> syncWithXaero(parsed, activeDim, target.label(), reason));
+            });
+        });
+    }
+
+    private WorldTarget resolveActiveWorldTarget(Minecraft client) {
+        List<Path> candidateDirs = new ArrayList<>();
+        String label = "unknown";
+
+        IntegratedServer singleplayerServer = client.getSingleplayerServer();
+        if (singleplayerServer != null) {
+            Path saveRoot = singleplayerServer.getWorldPath(LevelResource.ROOT).normalize();
+            String folderName = saveRoot.getFileName() != null
+                    ? saveRoot.getFileName().toString()
+                    : singleplayerServer.getWorldData().getLevelName();
+            label = folderName;
+
+            Path spRoot = worldsRoot.resolve("Singleplayer");
+            Path matched = findMatchingSubdir(spRoot, folderName);
+            if (matched != null) {
+                candidateDirs.add(matched);
+            }
+        } else {
+            ServerData serverEntry = client.getCurrentServer();
+            if (serverEntry != null && serverEntry.ip != null) {
+                String address = serverEntry.ip.trim();
+                label = address;
+
+                Path serversRoot = worldsRoot.resolve("Servers");
+                Path matched = findMatchingSubdir(serversRoot, address);
+                if (matched != null) {
+                    candidateDirs.add(matched);
+                }
+                Path legacyMatched = findMatchingSubdir(worldsRoot, address);
+                if (legacyMatched != null
+                        && !legacyMatched.equals(serversRoot)
+                        && !legacyMatched.equals(worldsRoot.resolve("Singleplayer"))) {
+                    candidateDirs.add(legacyMatched);
+                }
+            }
+        }
+
+        return new WorldTarget(label, candidateDirs);
+    }
+
+    private Path findMatchingSubdir(Path parentDir, String targetName) {
+        if (!Files.isDirectory(parentDir) || targetName == null || targetName.isBlank()) {
+            return null;
+        }
+        String normalizedTarget = normalizeKey(targetName);
+        String targetNoDefaultPort = normalizeKey(stripDefaultPort(targetName));
+
+        try (var stream = Files.list(parentDir)) {
+            Path best = null;
+            for (Path child : stream.toList()) {
+                if (!Files.isDirectory(child) || child.getFileName() == null) {
+                    continue;
+                }
+                String childName = child.getFileName().toString();
+                if (childName.equalsIgnoreCase("Singleplayer")
+                        || childName.equalsIgnoreCase("Servers")
+                        || childName.equalsIgnoreCase("backups")) {
+                    continue;
+                }
+                String normalizedChild = normalizeKey(childName);
+                if (normalizedChild.equals(normalizedTarget) || normalizedChild.equals(targetNoDefaultPort)) {
+                    return child;
+                }
+                if (best == null && childName.equalsIgnoreCase(targetName)) {
+                    best = child;
+                }
+            }
+            return best;
+        } catch (IOException e) {
+            LOGGER.warn("[{}] Failed to list directory {}: {}", LOG_NAME, parentDir, e.getMessage());
+            return null;
+        }
+    }
+
+    private static String stripDefaultPort(String address) {
+        if (address.endsWith(":25565")) {
+            return address.substring(0, address.length() - 6);
+        }
+        return address;
+    }
+
+    private static String normalizeKey(String raw) {
+        return raw.trim()
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9.]+", "_")
+                .replaceAll("^_+|_+$", "");
+    }
+
+    private List<ParsedWaypoint> collectWaypointsForWorld(WorldTarget target, String activeDim) {
+        List<ParsedWaypoint> results = new ArrayList<>();
+        if (target.directories().isEmpty()) {
+            LOGGER.debug("[{}] No wWaypoints directory found for world/server '{}'.", LOG_NAME, target.label());
+            return results;
+        }
+
+        for (Path worldDir : target.directories()) {
+            try (var stream = Files.list(worldDir)) {
+                for (Path file : stream.toList()) {
+                    if (!Files.isRegularFile(file) || file.getFileName() == null) {
+                        continue;
+                    }
+                    String fileName = file.getFileName().toString();
+                    String lower = fileName.toLowerCase(Locale.ROOT);
+                    if (!lower.endsWith(".json") || lower.endsWith(".tmp.json")) {
+                        continue;
+                    }
+
+                    String fileDim = inferDimensionFromFilename(lower);
+                    if (!fileDim.equals(activeDim)) {
+                        continue;
+                    }
+
+                    String content = readFileWithRetry(file);
+                    if (content == null || content.isBlank()) {
+                        continue;
+                    }
+
+                    try {
+                        JsonElement rootEl = JsonParser.parseString(content);
+                        if (rootEl.isJsonObject()) {
+                            parseWWaypointsDimensionFile(rootEl.getAsJsonObject(), fileDim, results);
+                        }
+                    } catch (Exception e) {
+                        LOGGER.warn("[{}] Failed to parse JSON file {}: {}", LOG_NAME, file, e.getMessage());
+                    }
+                }
+            } catch (IOException e) {
+                LOGGER.warn("[{}] Failed to read world directory {}: {}", LOG_NAME, worldDir, e.getMessage());
+            }
+        }
+
+        return results;
+    }
+
+    private static String inferDimensionFromFilename(String lowerFileName) {
+        String base = lowerFileName.endsWith(".json")
+                ? lowerFileName.substring(0, lowerFileName.length() - 5)
+                : lowerFileName;
+        if (base.equals("overworld") || base.equals("minecraft_overworld")) {
+            return "minecraft:overworld";
+        }
+        if (base.equals("nether") || base.equals("the_nether") || base.equals("minecraft_the_nether")) {
+            return "minecraft:the_nether";
+        }
+        if (base.equals("end") || base.equals("the_end") || base.equals("minecraft_the_end")) {
+            return "minecraft:the_end";
+        }
+        int underscoreIdx = base.indexOf('_');
+        if (underscoreIdx > 0 && underscoreIdx < base.length() - 1) {
+            return base.substring(0, underscoreIdx) + ":" + base.substring(underscoreIdx + 1);
+        }
+        return normalizeDimension(base);
+    }
+
+    private void parseWWaypointsDimensionFile(JsonObject root, String dimension, List<ParsedWaypoint> out) {
+        if (root.has("items") && root.get("items").isJsonArray()) {
+            parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", out);
+        }
+        if (INCLUDE_CLUMPS && root.has("v11Clumps") && root.get("v11Clumps").isJsonArray()) {
+            parseItemArray(root.getAsJsonArray("v11Clumps"), dimension, "Clump", out);
+        }
+    }
+
+    private void parseItemArray(JsonArray arr, String dimension, String defaultKind, List<ParsedWaypoint> out) {
+        for (JsonElement element : arr) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject obj = element.getAsJsonObject();
+
+            if (obj.has("items") && obj.get("items").isJsonArray()) {
+                parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, out);
+            }
+            if (obj.has("children") && obj.get("children").isJsonArray()) {
+                parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, out);
+            }
+
+            String type = safeGetString(obj, "type");
+            if (type != null && !type.equalsIgnoreCase("waypoint") && !(INCLUDE_CLUMPS && type.equalsIgnoreCase("clump"))) {
+                continue;
+            }
+
+            int[] coords = extractCoords(obj);
+            if (coords == null) {
+                continue;
+            }
+
+            int x = coords[0];
+            int y = coords[1];
+            int z = coords[2];
+
+            String rawName = safeGetString(obj, "name");
+            if (rawName == null || rawName.isBlank()) {
+                String labelPrefix = (type != null && type.equalsIgnoreCase("clump")) ? "Clump" : defaultKind;
+                rawName = labelPrefix + " (" + x + ", " + z + ")";
+            } else {
+                rawName = rawName.trim();
+            }
+
+            boolean enabled = true;
+            if (obj.has("display") && obj.get("display").isJsonObject()) {
+                JsonObject display = obj.getAsJsonObject("display");
+                if (display.has("hidden") && display.get("hidden").isJsonPrimitive()) {
+                    enabled = !display.get("hidden").getAsBoolean();
+                }
+            }
+
+            int colorIndex = parseColorIndex(obj, DEFAULT_XAERO_COLOR);
+            out.add(new ParsedWaypoint(rawName, x, y, z, dimension, colorIndex, enabled));
+        }
+    }
+
+    private static int[] extractCoords(JsonObject obj) {
+        if (obj.has("pos") && obj.get("pos").isJsonArray()) {
+            JsonArray pos = obj.getAsJsonArray("pos");
+            if (pos.size() >= 3) {
+                try {
+                    return new int[]{
+                            (int) Math.round(pos.get(0).getAsDouble()),
+                            (int) Math.round(pos.get(1).getAsDouble()),
+                            (int) Math.round(pos.get(2).getAsDouble())
+                    };
+                } catch (Exception ignored) {
+                    return null;
+                }
+            }
+        }
+        if (obj.has("x") && obj.has("z")) {
+            try {
+                int x = (int) Math.round(obj.get("x").getAsDouble());
+                int y = obj.has("y") ? (int) Math.round(obj.get("y").getAsDouble()) : 64;
+                int z = (int) Math.round(obj.get("z").getAsDouble());
+                return new int[]{x, y, z};
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static int parseColorIndex(JsonObject obj, int fallback) {
+        if (!obj.has("color") || obj.get("color").isJsonNull()) {
+            return fallback;
+        }
+        JsonElement el = obj.get("color");
+        try {
+            if (el.isJsonObject()) {
+                JsonObject c = el.getAsJsonObject();
+                if (c.has("h") && c.has("s") && c.has("v")) {
+                    float h = c.get("h").getAsFloat();
+                    float s = c.get("s").getAsFloat();
+                    float v = c.get("v").getAsFloat();
+                    int[] rgb = hsvToRgb(h, s, v);
+                    return nearestXaeroColor(rgb[0], rgb[1], rgb[2]);
+                }
+            } else if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+                int idx = el.getAsInt();
+                if (idx >= 0 && idx <= 15) {
+                    return idx;
+                }
+                int r = (idx >> 16) & 0xFF;
+                int g = (idx >> 8) & 0xFF;
+                int b = idx & 0xFF;
+                return nearestXaeroColor(r, g, b);
+            }
+        } catch (Exception ignored) {
+            // Fall back to default color
+        }
+        return fallback;
+    }
+
+    private static int[] hsvToRgb(float hDeg, float s, float v) {
+        float h = ((hDeg % 360f) + 360f) % 360f;
+        float c = v * s;
+        float x = c * (1f - Math.abs((h / 60f) % 2f - 1f));
+        float m = v - c;
+        float r1, g1, b1;
+        if (h < 60f) {
+            r1 = c; g1 = x; b1 = 0f;
+        } else if (h < 120f) {
+            r1 = x; g1 = c; b1 = 0f;
+        } else if (h < 180f) {
+            r1 = 0f; g1 = c; b1 = x;
+        } else if (h < 240f) {
+            r1 = 0f; g1 = x; b1 = c;
+        } else if (h < 300f) {
+            r1 = x; g1 = 0f; b1 = c;
+        } else {
+            r1 = c; g1 = 0f; b1 = x;
+        }
+        return new int[]{
+                Math.round((r1 + m) * 255f),
+                Math.round((g1 + m) * 255f),
+                Math.round((b1 + m) * 255f)
+        };
+    }
+
+    private static int nearestXaeroColor(int r, int g, int b) {
+        int bestIdx = DEFAULT_XAERO_COLOR;
+        int bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < XAERO_PALETTE_RGB.length; i++) {
+            int dr = r - XAERO_PALETTE_RGB[i][0];
+            int dg = g - XAERO_PALETTE_RGB[i][1];
+            int db = b - XAERO_PALETTE_RGB[i][2];
+            int dist = dr * dr + dg * dg + db * db;
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private String readFileWithRetry(Path file) {
+        for (int attempt = 1; attempt <= MAX_READ_RETRIES; attempt++) {
+            try {
+                return Files.readString(file, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                if (attempt == MAX_READ_RETRIES) {
+                    LOGGER.warn("[{}] Failed to read file {} after {} attempts: {}",
+                            LOG_NAME, file, MAX_READ_RETRIES, e.getMessage());
+                    return null;
+                }
+                try {
+                    Thread.sleep(100L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.level == null) {
+            return;
+        }
+
+        try {
+            MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
+            if (session == null) {
+                LOGGER.debug("[{}] No active MinimapSession.", LOG_NAME);
+                return;
+            }
+
+            MinimapWorldManager worldManager = session.getWorldManager();
+            if (worldManager == null) {
+                LOGGER.debug("[{}] MinimapWorldManager is not available.", LOG_NAME);
+                return;
+            }
+
+            MinimapWorld currentWorld = worldManager.getCurrentWorld();
+            if (currentWorld == null) {
+                LOGGER.debug("[{}] No active MinimapWorld in Xaero.", LOG_NAME);
+                return;
+            }
+
+            WaypointSet currentSet = currentWorld.getCurrentWaypointSet();
+            if (currentSet == null) {
+                LOGGER.warn("[{}] Active MinimapWorld has no selected WaypointSet.", LOG_NAME);
+                return;
+            }
+
+            List<Waypoint> toRemove = new ArrayList<>();
+            for (Waypoint existing : currentSet.getWaypoints()) {
+                if (existing != null && existing.getName() != null && existing.getName().startsWith(WAYPOINT_PREFIX)) {
+                    toRemove.add(existing);
+                }
+            }
+            for (Waypoint oldWp : toRemove) {
+                currentSet.remove(oldWp);
+            }
+            int removedCount = toRemove.size();
+
+            int addedCount = 0;
+            for (ParsedWaypoint wp : incomingWaypoints) {
+                if (!wp.dimension().equals(activeDim)) {
+                    continue;
+                }
+
+                String displayName = wp.name().startsWith(WAYPOINT_PREFIX)
+                        ? wp.name()
+                        : WAYPOINT_PREFIX + wp.name();
+                String initials = buildInitials(wp.name());
+
+                Waypoint xaeroWaypoint = new Waypoint(
+                        wp.x(),
+                        wp.y(),
+                        wp.z(),
+                        displayName,
+                        initials,
+                        wp.colorIndex()
+                );
+                xaeroWaypoint.setDisabled(!wp.enabled());
+                currentSet.add(xaeroWaypoint);
+                addedCount++;
+            }
+
+            MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
+            if (worldManagerIO != null) {
+                worldManagerIO.saveWorld(currentWorld);
+            }
+
+            LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
+                    LOG_NAME, reason, worldLabel, activeDim, removedCount, addedCount);
+        } catch (NoClassDefFoundError | NoSuchMethodError e) {
+            LOGGER.error("[{}] Xaero's Minimap API mismatch: {}", LOG_NAME, e.getMessage());
+        } catch (Exception e) {
+            LOGGER.error("[{}] Unexpected error while syncing with Xaero: {}", LOG_NAME, e.getMessage(), e);
+        }
+    }
+
+    private static String buildInitials(String rawName) {
+        String clean = rawName.trim();
+        if (clean.isEmpty()) {
+            return "WP";
+        }
+        if (clean.startsWith("Waypoint ")) {
+            return "WP";
+        }
+        if (clean.startsWith("Clump ")) {
+            return "CL";
+        }
+        String[] parts = clean.split("\\s+");
+        if (parts.length >= 2) {
+            return ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase(Locale.ROOT);
+        }
+        return clean.substring(0, Math.min(2, clean.length())).toUpperCase(Locale.ROOT);
+    }
+
+    private static String normalizeDimension(String dim) {
+        String lower = dim.trim().toLowerCase(Locale.ROOT);
+        if (lower.equals("overworld") || lower.equals("dim0") || lower.equals("world")) {
+            return "minecraft:overworld";
+        }
+        if (lower.equals("nether") || lower.equals("the_nether") || lower.equals("dim-1")) {
+            return "minecraft:the_nether";
+        }
+        if (lower.equals("end") || lower.equals("the_end") || lower.equals("dim1")) {
+            return "minecraft:the_end";
+        }
+        return lower.contains(":") ? lower : "minecraft:" + lower;
+    }
+
+    private static String safeGetString(JsonObject obj, String key) {
+        if (obj.has(key) && obj.get(key).isJsonPrimitive()) {
+            return obj.get(key).getAsString();
+        }
+        return null;
+    }
+
+    private record WorldTarget(String label, List<Path> directories) {}
+
+    private record ParsedWaypoint(
+            String name,
+            int x,
+            int y,
+            int z,
+            String dimension,
+            int colorIndex,
+            boolean enabled
+    ) {}
+}

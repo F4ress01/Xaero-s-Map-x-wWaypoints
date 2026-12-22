@@ -17,9 +17,9 @@
     ]
   },
   "depends": {
-    "fabricloader": ">=${loader_version}",
-    "minecraft": "~${minecraft_version}",
-    "java": ">=21",
+    "fabricloader": ">=${min_loader_version}",
+    "minecraft": "${minecraft_dependency}",
+    "java": ">=${java_version}",
     "fabric-api": "*",
     "xaerominimap": "*",
     "wwaypoints": "*"

@@ -8,8 +8,31 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-yarn:
+    name: MC ${{ matrix.mc_version }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version:
+          - '1.20'
+          - '1.20.1'
+          - '1.20.2'
+          - '1.20.3'
+          - '1.20.4'
+          - '1.20.5'
+          - '1.20.6'
+          - '1.21'
+          - '1.21.1'
+          - '1.21.3'
+          - '1.21.4'
+          - '1.21.5'
+          - '1.21.6'
+          - '1.21.7'
+          - '1.21.8'
+          - '1.21.9'
+          - '1.21.10'
+          - '1.21.11'
 
     steps:
       - name: Checkout repository
@@ -26,25 +49,48 @@ jobs:
         with:
           gradle-version: '9.2.1'
 
-      - name: Build mod JAR
-        run: gradle build --no-daemon --stacktrace
-
-      - name: Inspect Xaero API on failure
-        if: failure()
-        run: |
-          JAR=$(find "$HOME/.gradle/caches" .gradle -name '*xaero*' -name '*.jar' 2>/dev/null | head -n 1)
-          echo "Found Xaero JAR: $JAR"
-          if [ -n "$JAR" ]; then
-            javap -cp "$JAR" xaero.hud.minimap.BuiltInHudModules || true
-            javap -cp "$JAR" xaero.hud.minimap.module.MinimapSession || true
-            javap -cp "$JAR" xaero.hud.minimap.world.MinimapWorldManager || true
-            javap -cp "$JAR" xaero.hud.minimap.world.MinimapWorld || true
-            javap -cp "$JAR" xaero.hud.minimap.waypoint.set.WaypointSet || true
-            javap -cp "$JAR" xaero.hud.minimap.world.io.MinimapWorldManagerIO || true
-          fi
+      - name: Build mod JAR for MC ${{ matrix.mc_version }}
+        run: gradle build -Ptarget_mc=${{ matrix.mc_version }} --no-daemon --stacktrace
 
       - name: Upload built JAR artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xaeros-map-x-wwaypoints-jars
+          name: xaeros-map-x-wwaypoints-mc${{ matrix.mc_version }}
           path: build/libs/*.jar
+
+  build-unobf:
+    name: MC ${{ matrix.mc_version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version:
+          - '26.1.2'
+          - '26.2'
+          - '26.3'
+          - '26.4'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.0'
+
+      - name: Build mod JAR for MC ${{ matrix.mc_version }}
+        working-directory: unobf
+        run: gradle build -Ptarget_mc=${{ matrix.mc_version }} --no-daemon --stacktrace
+
+      - name: Upload built JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xaeros-map-x-wwaypoints-mc${{ matrix.mc_version }}
+          path: unobf/build/libs/*.jar

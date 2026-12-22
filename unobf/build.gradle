@@ -1,0 +1,93 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
+    id 'java'
+}
+
+// Load per-version settings from unobf/versions/<target_mc>.properties
+def targetMc = project.findProperty('target_mc')?.toString() ?: '26.1.2'
+def versionPropsFile = file("versions/${targetMc}.properties")
+if (!versionPropsFile.exists()) {
+    throw new GradleException("Unknown unobf target_mc='${targetMc}'. Missing ${versionPropsFile.path}")
+}
+def versionProps = new Properties()
+versionPropsFile.withInputStream { versionProps.load(it) }
+
+def mcVersion = versionProps.getProperty('minecraft_version')
+def mcDependency = versionProps.getProperty('minecraft_dependency')
+def fabricApiVersion = versionProps.getProperty('fabric_api_version')
+def xaeroModrinth = versionProps.getProperty('xaero_minimap_modrinth')
+def minLoaderVersion = versionProps.getProperty('min_loader_version') ?: '0.18.4'
+def javaVersion = (versionProps.getProperty('java_version') ?: '25').toInteger()
+
+version = "${project.mod_version}+mc${mcVersion}"
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+// Reuse shared resources (fabric.mod.json, icon.png) from root project
+sourceSets {
+    main {
+        resources {
+            setSrcDirs(['../src/main/resources'])
+        }
+    }
+}
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "Modrinth"
+                url = "https://api.modrinth.com/maven"
+            }
+        }
+        filter {
+            includeGroup "maven.modrinth"
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
+
+    // Xaero's Minimap from Modrinth Maven (compile-only, not bundled)
+    compileOnly "maven.modrinth:${xaeroModrinth}"
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "minecraft_dependency", mcDependency
+    inputs.property "min_loader_version", minLoaderVersion
+    inputs.property "java_version", javaVersion
+
+    filesMatching("fabric.mod.json") {
+        expand(
+            "version": project.version,
+            "minecraft_dependency": mcDependency,
+            "min_loader_version": minLoaderVersion,
+            "java_version": javaVersion
+        )
+    }
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(javaVersion)
+    }
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = javaVersion
+}
+
+jar {
+    from("../LICENSE") {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}
