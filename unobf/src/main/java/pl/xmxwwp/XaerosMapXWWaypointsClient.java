@@ -1,4 +1,4 @@
-package pl.xaerosmapxwwaypoints;
+package pl.xmxwwp;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -8,10 +8,11 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ServerInfo;
-import net.minecraft.server.integrated.IntegratedServer;
-import net.minecraft.util.WorldSavePath;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import xaero.common.minimap.waypoints.Waypoint;
@@ -54,9 +55,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     private static final Logger LOGGER = LoggerFactory.getLogger(LOG_NAME);
 
     private static final String DEFAULT_WAYPOINT_PREFIX = "[wWP] ";
-
     private static final int DEFAULT_XAERO_COLOR = 10;
-
     private static final int MAX_READ_RETRIES = 3;
 
     private static final int[][] XAERO_PALETTE_RGB = new int[][]{
@@ -97,8 +96,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     public void onInitializeClient() {
         LOGGER.info("[{}] Initializing...", LOG_NAME);
 
-        MinecraftClient client = MinecraftClient.getInstance();
-        Path runDir = client.runDirectory.toPath().toAbsolutePath().normalize();
+        Path runDir = FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
         this.configFile = runDir.resolve("config").resolve(BridgeConfig.FILE_NAME).normalize();
         reloadConfigIfChanged(true);
         this.lastAppliedPrefix = this.config.getWaypointPrefix();
@@ -119,7 +117,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> stopWatcherDaemon());
     }
 
-    private void syncOnWorldChange(MinecraftClient client) {
+    private void syncOnWorldChange(Minecraft client) {
         Object xaeroWorld = null;
         try {
             MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
@@ -129,12 +127,12 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
             return;
         }
-        if (client.world == lastClientWorld && xaeroWorld == lastXaeroWorld) {
+        if (client.level == lastClientWorld && xaeroWorld == lastXaeroWorld) {
             return;
         }
-        lastClientWorld = client.world;
+        lastClientWorld = client.level;
         lastXaeroWorld = xaeroWorld;
-        if (client.world != null && xaeroWorld != null) {
+        if (client.level != null && xaeroWorld != null) {
             scheduleFullSync("world change");
         }
     }
@@ -373,7 +371,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     }
 
     private void readAndDispatch(String reason) {
-        MinecraftClient client = MinecraftClient.getInstance();
+        Minecraft client = Minecraft.getInstance();
         if (client == null) {
             return;
         }
@@ -382,11 +380,11 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         BridgeConfig activeConfig = this.config;
 
         client.execute(() -> {
-            if (client.world == null) {
+            if (client.level == null) {
                 return;
             }
             WorldTarget target = resolveActiveWorldTarget(client);
-            String activeDim = normalizeDimension(client.world.getRegistryKey().getValue().toString());
+            String activeDim = normalizeDimension(client.level.dimension().identifier().toString());
 
             debounceExecutor.execute(() -> {
                 List<ParsedWaypoint> parsed = activeConfig.isEnabled() && activeConfig.isDimensionAllowed(activeDim)
@@ -397,29 +395,27 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         });
     }
 
-    private WorldTarget resolveActiveWorldTarget(MinecraftClient client) {
+    private WorldTarget resolveActiveWorldTarget(Minecraft client) {
         List<Path> candidateDirs = new ArrayList<>();
         String label = "unknown";
 
-        if (client.isInSingleplayer()) {
-            IntegratedServer server = client.getServer();
-            if (server != null) {
-                Path saveRoot = server.getSavePath(WorldSavePath.ROOT).normalize();
-                String folderName = saveRoot.getFileName() != null
-                        ? saveRoot.getFileName().toString()
-                        : server.getSaveProperties().getLevelName();
-                label = folderName;
+        IntegratedServer singleplayerServer = client.getSingleplayerServer();
+        if (singleplayerServer != null) {
+            Path saveRoot = singleplayerServer.getWorldPath(LevelResource.ROOT).normalize();
+            String folderName = saveRoot.getFileName() != null
+                    ? saveRoot.getFileName().toString()
+                    : singleplayerServer.getWorldData().getLevelName();
+            label = folderName;
 
-                Path spRoot = worldsRoot.resolve("Singleplayer");
-                Path matched = findMatchingSubdir(spRoot, folderName);
-                if (matched != null) {
-                    candidateDirs.add(matched);
-                }
+            Path spRoot = worldsRoot.resolve("Singleplayer");
+            Path matched = findMatchingSubdir(spRoot, folderName);
+            if (matched != null) {
+                candidateDirs.add(matched);
             }
         } else {
-            ServerInfo serverEntry = client.getCurrentServerEntry();
-            if (serverEntry != null && serverEntry.address != null) {
-                String address = serverEntry.address.trim();
+            ServerData serverEntry = client.getCurrentServer();
+            if (serverEntry != null && serverEntry.ip != null) {
+                String address = serverEntry.ip.trim();
                 label = address;
 
                 Path serversRoot = worldsRoot.resolve("Servers");
@@ -741,12 +737,12 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     }
 
     private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason, BridgeConfig cfg) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null || client.world == null) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.level == null) {
             return;
         }
 
-        if (!normalizeDimension(client.world.getRegistryKey().getValue().toString()).equals(activeDim)) {
+        if (!normalizeDimension(client.level.dimension().identifier().toString()).equals(activeDim)) {
             return;
         }
 

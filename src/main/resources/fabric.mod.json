@@ -16,7 +16,7 @@
   "environment": "client",
   "entrypoints": {
     "client": [
-      "pl.xaerosmapxwwaypoints.XaerosMapXWWaypointsClient"
+      "pl.xmxwwp.XaerosMapXWWaypointsClient"
     ]
   },
   "depends": {
