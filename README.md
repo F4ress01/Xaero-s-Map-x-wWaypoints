@@ -42,7 +42,7 @@ Kliencki mod (bridge) dla **Minecraft 1.21.11** na **Fabric Loader**, który w c
 ## Kompilacja
 
 ```bash
-gradle wrapper --gradle-version 8.12
+gradle wrapper --gradle-version 9.2.1
 ./gradlew build
 ```
 
