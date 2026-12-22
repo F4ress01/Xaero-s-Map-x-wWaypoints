@@ -64,16 +64,10 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     public static final String LOG_NAME = "Xaero's Map x wWaypoints";
     private static final Logger LOGGER = LoggerFactory.getLogger(LOG_NAME);
 
-    /** Unique prefix distinguishing waypoints synced from wWaypoints from manually created Xaero waypoints. */
-    private static final String WAYPOINT_PREFIX = "[wWP] ";
+    /** Fallback prefix when config is unavailable or invalid. */
+    private static final String DEFAULT_WAYPOINT_PREFIX = "[wWP] ";
 
-    /** Whether to also sync "v11Clumps" entries from wWaypoints v11 files. */
-    private static final boolean INCLUDE_CLUMPS = true;
-
-    /** Debounce delay after a file event (ms) to avoid reading partially written JSON files. */
-    private static final long DEBOUNCE_MILLIS = 350L;
-
-    /** Default Xaero color index (0-15) when color data is missing. 10 = green. */
+    /** Fallback Xaero color index (0-15) when color data is missing. 10 = green. */
     private static final int DEFAULT_XAERO_COLOR = 10;
 
     /** Maximum retry attempts when reading a locked or in-progress file. */
@@ -106,6 +100,10 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     private ScheduledFuture<?> pendingSyncTask;
     private final Map<WatchKey, Path> registeredDirs = Collections.synchronizedMap(new HashMap<>());
     private volatile Path worldsRoot;
+    private volatile Path configFile;
+    private volatile BridgeConfig config = BridgeConfig.defaults();
+    private volatile long lastConfigModified = -1L;
+    private volatile String lastAppliedPrefix = DEFAULT_WAYPOINT_PREFIX;
 
     @Override
     public void onInitializeClient() {
@@ -113,6 +111,9 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
         MinecraftClient client = MinecraftClient.getInstance();
         Path runDir = client.runDirectory.toPath().toAbsolutePath().normalize();
+        this.configFile = runDir.resolve("config").resolve(BridgeConfig.FILE_NAME).normalize();
+        reloadConfigIfChanged(true);
+        this.lastAppliedPrefix = this.config.getWaypointPrefix();
         this.worldsRoot = runDir.resolve("wwaypoints").resolve("Worlds").normalize();
 
         if (!Files.exists(worldsRoot)) {
@@ -213,8 +214,17 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     @SuppressWarnings("unchecked")
                     WatchEvent<Path> pathEvent = (WatchEvent<Path>) event;
                     Path child = dir.resolve(pathEvent.context());
+                    Path configDir = configFile != null ? configFile.getParent() : null;
+                    if (configDir != null && dir.equals(configDir)) {
+                        if (child.getFileName() != null
+                                && child.getFileName().toString().equalsIgnoreCase(BridgeConfig.FILE_NAME)) {
+                            LOGGER.debug("[{}] Config file changed: {}", LOG_NAME, child);
+                            shouldSync = true;
+                        }
+                        continue;
+                    }
 
-                    // Ignore backups and config subdirectories
+                    // Ignore backups and wwaypoints/config subdirectories
                     if (isIgnoredPath(child)) {
                         continue;
                     }
@@ -250,8 +260,54 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     }
 
     private void registerAvailableRoot() {
+        registerConfigDir();
         if (worldsRoot != null && Files.isDirectory(worldsRoot)) {
             registerRecursively(worldsRoot);
+        }
+    }
+
+    private void registerConfigDir() {
+        if (configFile == null || watchService == null) {
+            return;
+        }
+        Path configDir = configFile.getParent();
+        if (configDir == null || !Files.isDirectory(configDir) || registeredDirs.containsValue(configDir)) {
+            return;
+        }
+        try {
+            WatchKey key = configDir.register(
+                    watchService,
+                    StandardWatchEventKinds.ENTRY_CREATE,
+                    StandardWatchEventKinds.ENTRY_MODIFY
+            );
+            registeredDirs.put(key, configDir);
+        } catch (IOException e) {
+            LOGGER.warn("[{}] Failed to watch config directory {}: {}", LOG_NAME, configDir, e.getMessage());
+        }
+    }
+
+    private void reloadConfigIfChanged(boolean force) {
+        if (configFile == null) {
+            return;
+        }
+        try {
+            long currentModified = Files.exists(configFile)
+                    ? Files.getLastModifiedTime(configFile).toMillis()
+                    : -1L;
+            if (!force && currentModified == lastConfigModified && Files.exists(configFile)) {
+                return;
+            }
+            BridgeConfig loaded = BridgeConfig.loadOrCreate(configFile, LOGGER, LOG_NAME);
+            this.config = loaded;
+            this.lastConfigModified = Files.exists(configFile)
+                    ? Files.getLastModifiedTime(configFile).toMillis()
+                    : -1L;
+            if (!force && loaded.isLogSyncSummary()) {
+                LOGGER.info("[{}] Reloaded config (enabled={}, displayTarget={}).",
+                        LOG_NAME, loaded.isEnabled(), loaded.describeDisplayTarget());
+            }
+        } catch (IOException e) {
+            LOGGER.debug("[{}] Could not check config timestamp: {}", LOG_NAME, e.getMessage());
         }
     }
 
@@ -306,7 +362,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         if (pendingSyncTask != null && !pendingSyncTask.isDone()) {
             pendingSyncTask.cancel(false);
         }
-        pendingSyncTask = debounceExecutor.schedule(() -> readAndDispatch(reason), DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS);
+        pendingSyncTask = debounceExecutor.schedule(() -> readAndDispatch(reason),
+                this.config.getDebounceMillis(), TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -319,6 +376,9 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             return;
         }
 
+        reloadConfigIfChanged(false);
+        BridgeConfig activeConfig = this.config;
+
         client.execute(() -> {
             if (client.world == null) {
                 return;
@@ -327,8 +387,10 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             String activeDim = normalizeDimension(client.world.getRegistryKey().getValue().toString());
 
             debounceExecutor.execute(() -> {
-                List<ParsedWaypoint> parsed = collectWaypointsForWorld(target, activeDim);
-                client.execute(() -> syncWithXaero(parsed, activeDim, target.label(), reason));
+                List<ParsedWaypoint> parsed = activeConfig.shouldSyncToXaero() && activeConfig.isDimensionAllowed(activeDim)
+                        ? collectWaypointsForWorld(target, activeDim, activeConfig)
+                        : Collections.emptyList();
+                client.execute(() -> syncWithXaero(parsed, activeDim, target.label(), reason, activeConfig));
             });
         });
     }
@@ -428,7 +490,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 .replaceAll("^_+|_+$", "");
     }
 
-    private List<ParsedWaypoint> collectWaypointsForWorld(WorldTarget target, String activeDim) {
+    private List<ParsedWaypoint> collectWaypointsForWorld(WorldTarget target, String activeDim, BridgeConfig cfg) {
         List<ParsedWaypoint> results = new ArrayList<>();
         if (target.directories().isEmpty()) {
             LOGGER.debug("[{}] No wWaypoints directory found for world/server '{}'.", LOG_NAME, target.label());
@@ -460,7 +522,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     try {
                         JsonElement rootEl = JsonParser.parseString(content);
                         if (rootEl.isJsonObject()) {
-                            parseWWaypointsDimensionFile(rootEl.getAsJsonObject(), fileDim, results);
+                            parseWWaypointsDimensionFile(rootEl.getAsJsonObject(), fileDim, cfg, results);
                         }
                     } catch (Exception e) {
                         LOGGER.warn("[{}] Failed to parse JSON file {}: {}", LOG_NAME, file, e.getMessage());
@@ -506,16 +568,16 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
      * - "items": [ { "type": "waypoint", "name": "...", "pos": [x, y, z], "color": {h,s,v}, "display": {hidden} } ]
      * - "v11Clumps": [ { "type": "clump", "name": "...", "pos": [x, y, z], "color": {h,s,v}, "display": {hidden} } ]
      */
-    private void parseWWaypointsDimensionFile(JsonObject root, String dimension, List<ParsedWaypoint> out) {
+    private void parseWWaypointsDimensionFile(JsonObject root, String dimension, BridgeConfig cfg, List<ParsedWaypoint> out) {
         if (root.has("items") && root.get("items").isJsonArray()) {
-            parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", out);
+            parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", cfg, out);
         }
-        if (INCLUDE_CLUMPS && root.has("v11Clumps") && root.get("v11Clumps").isJsonArray()) {
-            parseItemArray(root.getAsJsonArray("v11Clumps"), dimension, "Clump", out);
+        if (cfg.isIncludeClumps() && root.has("v11Clumps") && root.get("v11Clumps").isJsonArray()) {
+            parseItemArray(root.getAsJsonArray("v11Clumps"), dimension, "Clump", cfg, out);
         }
     }
 
-    private void parseItemArray(JsonArray arr, String dimension, String defaultKind, List<ParsedWaypoint> out) {
+    private void parseItemArray(JsonArray arr, String dimension, String defaultKind, BridgeConfig cfg, List<ParsedWaypoint> out) {
         for (JsonElement element : arr) {
             if (!element.isJsonObject()) {
                 continue;
@@ -524,14 +586,14 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
             // Recurse into nested groups/folders inside "items"
             if (obj.has("items") && obj.get("items").isJsonArray()) {
-                parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, out);
+                parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, cfg, out);
             }
             if (obj.has("children") && obj.get("children").isJsonArray()) {
-                parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, out);
+                parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, cfg, out);
             }
 
             String type = safeGetString(obj, "type");
-            if (type != null && !type.equalsIgnoreCase("waypoint") && !(INCLUDE_CLUMPS && type.equalsIgnoreCase("clump"))) {
+            if (type != null && !type.equalsIgnoreCase("waypoint") && !(cfg.isIncludeClumps() && type.equalsIgnoreCase("clump"))) {
                 continue;
             }
 
@@ -547,7 +609,9 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             String rawName = safeGetString(obj, "name");
             if (rawName == null || rawName.isBlank()) {
                 String labelPrefix = (type != null && type.equalsIgnoreCase("clump")) ? "Clump" : defaultKind;
-                rawName = labelPrefix + " (" + x + ", " + z + ")";
+                rawName = cfg.isShowCoordinatesInUnnamed()
+                        ? labelPrefix + " (" + x + ", " + z + ")"
+                        : labelPrefix;
             } else {
                 rawName = rawName.trim();
             }
@@ -560,7 +624,13 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 }
             }
 
-            int colorIndex = parseColorIndex(obj, DEFAULT_XAERO_COLOR);
+            if (!enabled && !cfg.isSyncHiddenWaypoints()) {
+                continue;
+            }
+
+            int colorIndex = cfg.isAutoColorMatch()
+                    ? parseColorIndex(obj, cfg.getDefaultColor())
+                    : cfg.getDefaultColor();
             out.add(new ParsedWaypoint(rawName, x, y, z, dimension, colorIndex, enabled));
         }
     }
@@ -699,11 +769,19 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
      * Synchronizes parsed waypoints with the active Xaero's Minimap session.
      * Must only be called on the main client thread.
      */
-    private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason) {
+    private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason, BridgeConfig cfg) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null) {
             return;
         }
+
+        boolean shouldAdd = cfg.shouldSyncToXaero() && cfg.isDimensionAllowed(activeDim);
+        if (!shouldAdd && !cfg.isRemoveSyncedWhenDisabled()) {
+            return;
+        }
+
+        String prefix = cfg.getWaypointPrefix();
+        String previousPrefix = this.lastAppliedPrefix;
 
         try {
             MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
@@ -730,10 +808,14 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 return;
             }
 
-            // 1. Remove ONLY waypoints previously added by this mod (prefix "[wWP] ")
+            // 1. Remove ONLY waypoints previously added by this mod (current or previous prefix)
             List<Waypoint> toRemove = new ArrayList<>();
             for (Waypoint existing : currentSet.getWaypoints()) {
-                if (existing != null && existing.getName() != null && existing.getName().startsWith(WAYPOINT_PREFIX)) {
+                if (existing == null || existing.getName() == null) {
+                    continue;
+                }
+                String name = existing.getName();
+                if (name.startsWith(prefix) || (previousPrefix != null && !previousPrefix.isEmpty() && name.startsWith(previousPrefix))) {
                     toRemove.add(existing);
                 }
             }
@@ -742,30 +824,33 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             }
             int removedCount = toRemove.size();
 
-            // 2. Add current wWaypoints entries for the active world and dimension
+            // 2. Add current wWaypoints entries when syncing to Xaero is enabled
             int addedCount = 0;
-            for (ParsedWaypoint wp : incomingWaypoints) {
-                if (!wp.dimension().equals(activeDim)) {
-                    continue;
+            if (shouldAdd) {
+                for (ParsedWaypoint wp : incomingWaypoints) {
+                    if (!wp.dimension().equals(activeDim)) {
+                        continue;
+                    }
+
+                    String displayName = wp.name().startsWith(prefix)
+                            ? wp.name()
+                            : prefix + wp.name();
+                    String initials = buildInitials(wp.name());
+
+                    Waypoint xaeroWaypoint = new Waypoint(
+                            wp.x(),
+                            wp.y(),
+                            wp.z(),
+                            displayName,
+                            initials,
+                            wp.colorIndex()
+                    );
+                    xaeroWaypoint.setDisabled(!wp.enabled());
+                    currentSet.add(xaeroWaypoint);
+                    addedCount++;
                 }
-
-                String displayName = wp.name().startsWith(WAYPOINT_PREFIX)
-                        ? wp.name()
-                        : WAYPOINT_PREFIX + wp.name();
-                String initials = buildInitials(wp.name());
-
-                Waypoint xaeroWaypoint = new Waypoint(
-                        wp.x(),
-                        wp.y(),
-                        wp.z(),
-                        displayName,
-                        initials,
-                        wp.colorIndex()
-                );
-                xaeroWaypoint.setDisabled(!wp.enabled());
-                currentSet.add(xaeroWaypoint);
-                addedCount++;
             }
+            this.lastAppliedPrefix = prefix;
 
             // 3. Persist to disk so both Xaero's Minimap and Xaero's World Map refresh immediately
             MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
@@ -773,8 +858,10 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 worldManagerIO.saveWorld(currentWorld);
             }
 
-            LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
-                    LOG_NAME, reason, worldLabel, activeDim, removedCount, addedCount);
+            if (cfg.isLogSyncSummary()) {
+                LOGGER.info("[{}] Synced ({}, displayTarget={}) [{} / {}]: removed {}, added {}.",
+                        LOG_NAME, reason, cfg.describeDisplayTarget(), worldLabel, activeDim, removedCount, addedCount);
+            }
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
             LOGGER.error("[{}] Xaero's Minimap API mismatch: {}", LOG_NAME, e.getMessage());
         } catch (Exception e) {

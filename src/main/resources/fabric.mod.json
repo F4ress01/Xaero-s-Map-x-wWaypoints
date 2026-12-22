@@ -3,7 +3,7 @@
   "id": "xaeros_map_x_wwaypoints",
   "version": "${version}",
   "name": "Xaero's Map x wWaypoints",
-  "description": "Client-side bridge mod that syncs waypoints from wWaypoints to Xaero's Minimap and Xaero's World Map in real time by watching JSON save files.",
+  "description": "Automatically shows your wWaypoints markers on Xaero's Minimap and Xaero's World Map.",
   "authors": [
     "F4ress"
   ],

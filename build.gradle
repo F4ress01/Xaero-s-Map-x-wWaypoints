@@ -25,7 +25,15 @@ if (apiFlavor == 'legacy') {
     sourceSets {
         main {
             java {
-                setSrcDirs(['src/legacy/java'])
+                setSrcDirs(['src/legacy/java', 'src/shared/java'])
+            }
+        }
+    }
+} else {
+    sourceSets {
+        main {
+            java {
+                setSrcDirs(['src/main/java', 'src/shared/java'])
             }
         }
     }

@@ -26,9 +26,12 @@ base {
     archivesName = project.archives_base_name
 }
 
-// Reuse shared resources (fabric.mod.json, icon.png) from root project
+// Reuse shared config Java source and resources (fabric.mod.json, icon.png) from root project
 sourceSets {
     main {
+        java {
+            setSrcDirs(['src/main/java', '../src/shared/java'])
+        }
         resources {
             setSrcDirs(['../src/main/resources'])
         }
