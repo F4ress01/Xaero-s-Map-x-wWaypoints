@@ -1,4 +1,4 @@
-package pl.xaerosmapxwwaypoints;
+package pl.xmxwwp;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;

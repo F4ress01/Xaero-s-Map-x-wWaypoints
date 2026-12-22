@@ -10,3 +10,4 @@ out/
 # System / Logs
 .DS_Store
 *.log
+bin/
