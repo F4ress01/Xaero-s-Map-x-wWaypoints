@@ -3,12 +3,13 @@
   "id": "xaeros_map_x_wwaypoints",
   "version": "${version}",
   "name": "Xaero's Map x wWaypoints",
-  "description": "Kliencki mod (bridge) synchronizujący w czasie rzeczywistym waypointy z modu wWaypoints na mapy Xaero's Minimap oraz Xaero's World Map poprzez obserwację plików JSON.",
+  "description": "Client-side bridge mod that syncs waypoints from wWaypoints to Xaero's Minimap and Xaero's World Map in real time by watching JSON save files.",
   "authors": [
-    "TwojaNazwa"
+    "F4ress"
   ],
   "contact": {},
   "license": "MIT",
+  "icon": "assets/xaeros_map_x_wwaypoints/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": [

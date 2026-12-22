@@ -8,6 +8,9 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ServerInfo;
+import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.util.WorldSavePath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import xaero.common.minimap.waypoints.Waypoint;
@@ -45,74 +48,56 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Główna klasa kliencka moda Xaero's Map x wWaypoints.
+ * Main client entrypoint for Xaero's Map x wWaypoints (Minecraft 1.21.11 / Fabric).
  *
- * Architektura:
- * 1. Nie ingeruje w plik .jar modu wWaypoints (licencja All Rights Reserved).
- * 2. Wątek daemon (WatchService) nasłuchuje zmian w plikach JSON zapisywanych na dysku.
- * 3. Debounce (350 ms) zabezpiecza przed odczytem w połowie zapisu pliku.
- * 4. Aktualizacja struktur Xaero zawsze odbywa się na głównym wątku gry przez MinecraftClient.getInstance().execute(...).
- * 5. Synchronizowane punkty otrzymują prefiks "[wWP] ", dzięki czemu ręczne waypointy gracza pozostają nietknięte.
- *
- * UWAGA KOMPILACYJNA (Xaero 25.3.2_Fabric_1.21.11):
- * W zależności od konkretnej wersji Xaero's Minimap niektóre pakiety/metody mogą być przeniesione
- * (np. WaypointWorld / WaypointsManager / saveWaypoints). Po pobraniu zależności przez Gradle
- * sprawdź podpowiedzi IDE na liniach oznaczonych komentarzem "DO WERYFIKACJI W IDE".
+ * Matches the real wWaypoints v11 file format (schema: "wwaypoints.dimension"):
+ * - Singleplayer: wwaypoints/Worlds/Singleplayer/<World>/minecraft_overworld.json (and other dimensions)
+ * - Multiplayer:  wwaypoints/Worlds/Servers/<Server>/minecraft_overworld.json (plus legacy wwaypoints/Worlds/<Server>/)
+ * - Ignores "backups/" and "config/" directories as well as ".bak" files.
+ * - Parses the "items" array (recursively for nested groups/folders) and optionally "v11Clumps".
+ * - Reads "pos": [x, y, z], HSV colors { "h", "s", "v" }, and visibility "display.hidden".
+ * - Syncs only waypoints for the active world/server and dimension with the "[wWP] " prefix.
  */
 public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
     public static final String MOD_ID = "xaeros_map_x_wwaypoints";
-    private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+    public static final String LOG_NAME = "Xaero's Map x wWaypoints";
+    private static final Logger LOGGER = LoggerFactory.getLogger(LOG_NAME);
 
-    // =========================================================================
-    // KONFIGURACJA — DOSTOSUJ W RAZIE POTRZEBY
-    // =========================================================================
-
-    /** Unikalny prefiks odróżniający waypointy z wWaypoints od ręcznych waypointów gracza. */
+    /** Unique prefix distinguishing waypoints synced from wWaypoints from manually created Xaero waypoints. */
     private static final String WAYPOINT_PREFIX = "[wWP] ";
 
-    /** Foldery względne (w katalogu instancji gry), w których szukamy plików JSON z wWaypoints. */
-    private static final List<String> WATCH_DIR_CANDIDATES = List.of("config/wwaypoints", "wwaypoints");
+    /** Whether to also sync "v11Clumps" entries from wWaypoints v11 files. */
+    private static final boolean INCLUDE_CLUMPS = true;
 
-    /** Czas oczekiwania po zdarzeniu plikowym przed parsowaniem (ms), aby plik zdążył się zapisać. */
+    /** Debounce delay after a file event (ms) to avoid reading partially written JSON files. */
     private static final long DEBOUNCE_MILLIS = 350L;
 
-    /** Domyślny indeks koloru w palecie Xaero (0–15). 10 = zielony. */
+    /** Default Xaero color index (0-15) when color data is missing. 10 = green. */
     private static final int DEFAULT_XAERO_COLOR = 10;
 
-    /** Maksymalna liczba prób odczytu zablokowanego lub częściowo zapisanego pliku JSON. */
+    /** Maximum retry attempts when reading a locked or in-progress file. */
     private static final int MAX_READ_RETRIES = 3;
 
-    // =========================================================================
-    // MAPOWANIE KLUCZY JSON — DOSTOSUJ PO SPRAWDZENIU PLIKU ZAPISU wWaypoints
-    // =========================================================================
-
-    /**
-     * Jeśli główny element pliku JSON jest obiektem, a nie tablicą, szukamy tablicy pod jednym
-     * z poniższych kluczy (np. { "waypoints": [ ... ] }).
-     */
-    private static final List<String> JSON_ARRAY_KEYS = List.of("waypoints", "points", "data", "list", "items");
-
-    /** Klucz nazwy punktu (alternatywnie w parserze sprawdzane są też "label" oraz "title"). */
-    private static final String KEY_NAME = "name";
-
-    /** Klucze współrzędnych (obsługiwane zarówno jako osobne pola x/y/z, jak i zagnieżdżony obiekt "pos"/"coords"/"position"). */
-    private static final String KEY_X = "x";
-    private static final String KEY_Y = "y";
-    private static final String KEY_Z = "z";
-
-    /** Klucz wymiaru (np. "minecraft:overworld", "overworld", "the_nether", "the_end"). */
-    private static final String KEY_DIMENSION = "dimension";
-
-    /** Opcjonalny klucz widoczności / aktywności punktu (boolean). */
-    private static final String KEY_ENABLED = "enabled";
-
-    /** Opcjonalny klucz koloru punktu (indeks 0–15). */
-    private static final String KEY_COLOR = "color";
-
-    // =========================================================================
-    // STAN WĄTKÓW I WATCHERA
-    // =========================================================================
+    /** Xaero's 16-color RGB palette (indices 0-15) used for nearest-match HSV conversion. */
+    private static final int[][] XAERO_PALETTE_RGB = new int[][]{
+            {0, 0, 0},       // 0  black
+            {0, 0, 170},     // 1  dark blue
+            {0, 170, 0},     // 2  dark green
+            {0, 170, 170},   // 3  dark aqua
+            {170, 0, 0},     // 4  dark red
+            {170, 0, 170},   // 5  dark purple
+            {255, 170, 0},   // 6  gold
+            {170, 170, 170}, // 7  gray
+            {85, 85, 85},    // 8  dark gray
+            {85, 85, 255},   // 9  blue
+            {85, 255, 85},   // 10 green
+            {85, 255, 255},  // 11 aqua
+            {255, 85, 85},   // 12 red
+            {255, 85, 255},  // 13 light purple
+            {255, 255, 85},  // 14 yellow
+            {255, 255, 255}  // 15 white
+    };
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private WatchService watchService;
@@ -120,41 +105,29 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     private ScheduledExecutorService debounceExecutor;
     private ScheduledFuture<?> pendingSyncTask;
     private final Map<WatchKey, Path> registeredDirs = Collections.synchronizedMap(new HashMap<>());
-    private volatile List<Path> watchedRoots = List.of();
+    private volatile Path worldsRoot;
 
     @Override
     public void onInitializeClient() {
-        LOGGER.info("[{}] Inicjalizacja moda Xaero's Map x wWaypoints...", MOD_ID);
+        LOGGER.info("[{}] Initializing...", LOG_NAME);
 
         MinecraftClient client = MinecraftClient.getInstance();
         Path runDir = client.runDirectory.toPath().toAbsolutePath().normalize();
-        this.watchedRoots = resolveWatchRoots(runDir);
+        this.worldsRoot = runDir.resolve("wwaypoints").resolve("Worlds").normalize();
+
+        if (!Files.exists(worldsRoot)) {
+            LOGGER.info("[{}] Directory {} does not exist yet — it will be attached automatically once created.",
+                    LOG_NAME, worldsRoot);
+        }
 
         startWatcherDaemon();
 
-        // Pierwsza synchronizacja od razu po wejściu do świata (gdy sesja Xaero jest już aktywna)
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> {
-            scheduleFullSync("dołączenie do świata");
-        });
+        // Trigger initial sync as soon as the player joins a world or server
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) ->
+                scheduleFullSync("world join"));
 
-        // Bezpieczne zamknięcie wątku daemon i WatchService przy zamykaniu gry
+        // Shut down daemon threads cleanly when the client closes
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> stopWatcherDaemon());
-    }
-
-    /**
-     * Wyznacza listę istniejących (lub domyślnych) katalogów do obserwacji.
-     */
-    private List<Path> resolveWatchRoots(Path runDir) {
-        List<Path> roots = new ArrayList<>();
-        for (String candidate : WATCH_DIR_CANDIDATES) {
-            Path resolved = runDir.resolve(candidate).normalize();
-            roots.add(resolved);
-            if (!Files.exists(resolved)) {
-                LOGGER.info("[{}] Katalog {} jeszcze nie istnieje — zostanie podpięty automatycznie po utworzeniu.",
-                        MOD_ID, resolved);
-            }
-        }
-        return List.copyOf(roots);
     }
 
     private void startWatcherDaemon() {
@@ -169,7 +142,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         });
 
         this.watcherThread = new Thread(this::runWatchLoop, "xaeros-map-x-wwaypoints-watcher");
-        this.watcherThread.setDaemon(true); // Wątek daemon — nie blokuje zamknięcia JVM
+        this.watcherThread.setDaemon(true);
         this.watcherThread.start();
     }
 
@@ -177,7 +150,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         if (!running.compareAndSet(true, false)) {
             return;
         }
-        LOGGER.info("[{}] Zatrzymywanie obserwatora plików wWaypoints...", MOD_ID);
+        LOGGER.info("[{}] Stopping wWaypoints file watcher...", LOG_NAME);
 
         if (pendingSyncTask != null) {
             pendingSyncTask.cancel(false);
@@ -189,7 +162,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             try {
                 watchService.close();
             } catch (IOException e) {
-                LOGGER.debug("[{}] Błąd podczas zamykania WatchService: {}", MOD_ID, e.getMessage());
+                LOGGER.debug("[{}] Error closing WatchService: {}", LOG_NAME, e.getMessage());
             }
         }
         if (watcherThread != null) {
@@ -197,27 +170,19 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         }
     }
 
-    /**
-     * Główna pętla nasłuchu Java NIO WatchService w tle.
-     * Rejestruje katalogi rekurencyjnie (na wypadek podfolderów dla poszczególnych światów/serwerów).
-     */
     private void runWatchLoop() {
         try {
             this.watchService = FileSystems.getDefault().newWatchService();
 
-            // Zarejestruj wszystkie istniejące katalogi bazowe oraz ich podkatalogi
-            registerAvailableRoots();
-
-            // Jeśli żaden katalog jeszcze nie istnieje, czekaj okresowo i próbuj ponownie
+            registerAvailableRoot();
             while (running.get() && registeredDirs.isEmpty()) {
                 Thread.sleep(2000L);
-                registerAvailableRoots();
+                registerAvailableRoot();
             }
 
             while (running.get()) {
                 WatchKey key;
                 try {
-                    // Czekaj na zdarzenie systemowe (lub co 5 s doskanuj nowe katalogi bazowe)
                     key = watchService.poll(5, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     if (!running.get()) {
@@ -227,7 +192,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 }
 
                 if (key == null) {
-                    registerAvailableRoots();
+                    registerAvailableRoot();
                     continue;
                 }
 
@@ -240,7 +205,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 boolean shouldSync = false;
                 for (WatchEvent<?> event : key.pollEvents()) {
                     WatchEvent.Kind<?> kind = event.kind();
-
                     if (kind == StandardWatchEventKinds.OVERFLOW) {
                         shouldSync = true;
                         continue;
@@ -250,7 +214,11 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     WatchEvent<Path> pathEvent = (WatchEvent<Path>) event;
                     Path child = dir.resolve(pathEvent.context());
 
-                    // Jeśli powstał nowy podkatalog, zarejestruj go rekurencyjnie
+                    // Ignore backups and config subdirectories
+                    if (isIgnoredPath(child)) {
+                        continue;
+                    }
+
                     if (kind == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
                         registerRecursively(child);
                         shouldSync = true;
@@ -259,7 +227,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
                     String fileName = child.getFileName().toString().toLowerCase(Locale.ROOT);
                     if (fileName.endsWith(".json")) {
-                        LOGGER.debug("[{}] Wykryto {} w pliku: {}", MOD_ID, kind.name(), child);
+                        LOGGER.debug("[{}] Detected {} on file: {}", LOG_NAME, kind.name(), child);
                         shouldSync = true;
                     }
                 }
@@ -269,31 +237,35 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 }
 
                 if (shouldSync) {
-                    scheduleFullSync("zmiana pliku JSON");
+                    scheduleFullSync("JSON file changed");
                 }
             }
         } catch (ClosedWatchServiceException ignored) {
-            // Normalne zamknięcie przy wyłączaniu klienta
+            // Normal shutdown when closing the game client
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
-            LOGGER.error("[{}] Krytyczny błąd WatchService: {}", MOD_ID, e.getMessage(), e);
+            LOGGER.error("[{}] Critical WatchService error: {}", LOG_NAME, e.getMessage(), e);
         }
     }
 
-    private void registerAvailableRoots() {
-        for (Path root : watchedRoots) {
-            if (Files.isDirectory(root)) {
-                registerRecursively(root);
-            }
+    private void registerAvailableRoot() {
+        if (worldsRoot != null && Files.isDirectory(worldsRoot)) {
+            registerRecursively(worldsRoot);
         }
     }
 
     private void registerRecursively(Path start) {
+        if (isIgnoredPath(start)) {
+            return;
+        }
         try {
             Files.walkFileTree(start, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (isIgnoredPath(dir)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
                     if (registeredDirs.containsValue(dir)) {
                         return FileVisitResult.CONTINUE;
                     }
@@ -305,22 +277,28 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                                 StandardWatchEventKinds.ENTRY_DELETE
                         );
                         registeredDirs.put(key, dir);
-                        LOGGER.info("[{}] Nasłuchuję katalogu: {}", MOD_ID, dir);
+                        LOGGER.info("[{}] Watching directory: {}", LOG_NAME, dir);
                     } catch (IOException e) {
-                        LOGGER.warn("[{}] Nie udało się zarejestrować katalogu {}: {}", MOD_ID, dir, e.getMessage());
+                        LOGGER.warn("[{}] Failed to register directory {}: {}", LOG_NAME, dir, e.getMessage());
                     }
                     return FileVisitResult.CONTINUE;
                 }
             });
         } catch (IOException e) {
-            LOGGER.warn("[{}] Błąd podczas skanowania katalogu {}: {}", MOD_ID, start, e.getMessage());
+            LOGGER.warn("[{}] Error scanning directory {}: {}", LOG_NAME, start, e.getMessage());
         }
     }
 
-    /**
-     * Planuje opóźnioną (debounced) synchronizację, aby uniknąć wielokrotnego przeładowania
-     * podczas jednego zapisu pliku przez mod wWaypoints.
-     */
+    private static boolean isIgnoredPath(Path path) {
+        for (Path part : path) {
+            String segment = part.toString().toLowerCase(Locale.ROOT);
+            if (segment.equals("backups") || segment.equals("config")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private synchronized void scheduleFullSync(String reason) {
         if (!running.get() || debounceExecutor == null || debounceExecutor.isShutdown()) {
             return;
@@ -332,64 +310,368 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     }
 
     /**
-     * Odczytuje pliki JSON w wątku tła i przekazuje sparsowaną listę waypointów do głównego wątku gry.
+     * Resolves the active world/server on the client thread, reads matching JSON files off-thread,
+     * and applies Xaero updates safely back on the main client thread.
      */
     private void readAndDispatch(String reason) {
-        try {
-            List<ParsedWaypoint> parsed = collectWaypointsFromDisk();
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null) {
+            return;
+        }
 
-            // Bezpieczne przekazanie modyfikacji obiektów Xaero do głównego wątku renderowania/klienta
-            MinecraftClient client = MinecraftClient.getInstance();
-            if (client == null) {
+        client.execute(() -> {
+            if (client.world == null) {
                 return;
             }
-            client.execute(() -> syncWithXaero(parsed, reason));
-        } catch (Exception e) {
-            LOGGER.error("[{}] Błąd podczas przygotowywania synchronizacji ({}): {}", MOD_ID, reason, e.getMessage(), e);
+            WorldTarget target = resolveActiveWorldTarget(client);
+            String activeDim = normalizeDimension(client.world.getRegistryKey().getValue().toString());
+
+            debounceExecutor.execute(() -> {
+                List<ParsedWaypoint> parsed = collectWaypointsForWorld(target, activeDim);
+                client.execute(() -> syncWithXaero(parsed, activeDim, target.label(), reason));
+            });
+        });
+    }
+
+    private WorldTarget resolveActiveWorldTarget(MinecraftClient client) {
+        List<Path> candidateDirs = new ArrayList<>();
+        String label = "unknown";
+
+        if (client.isInSingleplayer()) {
+            IntegratedServer server = client.getServer();
+            if (server != null) {
+                Path saveRoot = server.getSavePath(WorldSavePath.ROOT).normalize();
+                String folderName = saveRoot.getFileName() != null
+                        ? saveRoot.getFileName().toString()
+                        : server.getSaveProperties().getLevelName();
+                label = folderName;
+
+                Path spRoot = worldsRoot.resolve("Singleplayer");
+                Path matched = findMatchingSubdir(spRoot, folderName);
+                if (matched != null) {
+                    candidateDirs.add(matched);
+                }
+            }
+        } else {
+            ServerInfo serverEntry = client.getCurrentServerEntry();
+            if (serverEntry != null && serverEntry.address != null) {
+                String address = serverEntry.address.trim();
+                label = address;
+
+                Path serversRoot = worldsRoot.resolve("Servers");
+                Path matched = findMatchingSubdir(serversRoot, address);
+                if (matched != null) {
+                    candidateDirs.add(matched);
+                }
+                // Legacy/alternative layout: wwaypoints/Worlds/<server_address>/
+                Path legacyMatched = findMatchingSubdir(worldsRoot, address);
+                if (legacyMatched != null
+                        && !legacyMatched.equals(serversRoot)
+                        && !legacyMatched.equals(worldsRoot.resolve("Singleplayer"))) {
+                    candidateDirs.add(legacyMatched);
+                }
+            }
         }
+
+        return new WorldTarget(label, candidateDirs);
     }
 
     /**
-     * Przeszukuje obserwowane katalogi i parsuje wszystkie pliki .json.
+     * Matches world/server folder names regardless of spaces, underscores, default port, or case.
+     * Examples: "New World" matches "New_World", and "smp.chsrv.pl:25565" matches "smp.chsrv.pl".
      */
-    private List<ParsedWaypoint> collectWaypointsFromDisk() {
-        List<ParsedWaypoint> results = new ArrayList<>();
-        List<Path> jsonFiles = new ArrayList<>();
+    private Path findMatchingSubdir(Path parentDir, String targetName) {
+        if (!Files.isDirectory(parentDir) || targetName == null || targetName.isBlank()) {
+            return null;
+        }
+        String normalizedTarget = normalizeKey(targetName);
+        String targetNoDefaultPort = normalizeKey(stripDefaultPort(targetName));
 
-        for (Path root : watchedRoots) {
-            if (!Files.isDirectory(root)) {
-                continue;
+        try (var stream = Files.list(parentDir)) {
+            Path best = null;
+            for (Path child : stream.toList()) {
+                if (!Files.isDirectory(child) || child.getFileName() == null) {
+                    continue;
+                }
+                String childName = child.getFileName().toString();
+                if (childName.equalsIgnoreCase("Singleplayer")
+                        || childName.equalsIgnoreCase("Servers")
+                        || childName.equalsIgnoreCase("backups")) {
+                    continue;
+                }
+                String normalizedChild = normalizeKey(childName);
+                if (normalizedChild.equals(normalizedTarget) || normalizedChild.equals(targetNoDefaultPort)) {
+                    return child;
+                }
+                if (best == null && childName.equalsIgnoreCase(targetName)) {
+                    best = child;
+                }
             }
-            try {
-                Files.walkFileTree(root, new SimpleFileVisitor<>() {
-                    @Override
-                    public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-                        if (name.endsWith(".json") && !name.endsWith(".tmp.json") && !name.startsWith("config")) {
-                            jsonFiles.add(file);
-                        }
-                        return FileVisitResult.CONTINUE;
-                    }
-                });
-            } catch (IOException e) {
-                LOGGER.warn("[{}] Nie udało się przeszukać {}: {}", MOD_ID, root, e.getMessage());
-            }
+            return best;
+        } catch (IOException e) {
+            LOGGER.warn("[{}] Failed to list directory {}: {}", LOG_NAME, parentDir, e.getMessage());
+            return null;
+        }
+    }
+
+    private static String stripDefaultPort(String address) {
+        if (address.endsWith(":25565")) {
+            return address.substring(0, address.length() - 6);
+        }
+        return address;
+    }
+
+    private static String normalizeKey(String raw) {
+        return raw.trim()
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9.]+", "_")
+                .replaceAll("^_+|_+$", "");
+    }
+
+    private List<ParsedWaypoint> collectWaypointsForWorld(WorldTarget target, String activeDim) {
+        List<ParsedWaypoint> results = new ArrayList<>();
+        if (target.directories().isEmpty()) {
+            LOGGER.debug("[{}] No wWaypoints directory found for world/server '{}'.", LOG_NAME, target.label());
+            return results;
         }
 
-        for (Path file : jsonFiles) {
-            String content = readFileWithRetry(file);
-            if (content == null || content.isBlank()) {
-                continue;
-            }
-            try {
-                JsonElement rootElement = JsonParser.parseString(content);
-                extractWaypoints(rootElement, "minecraft:overworld", results);
-            } catch (Exception e) {
-                LOGGER.warn("[{}] Pominięto niepoprawny plik JSON {}: {}", MOD_ID, file, e.getMessage());
+        for (Path worldDir : target.directories()) {
+            try (var stream = Files.list(worldDir)) {
+                for (Path file : stream.toList()) {
+                    if (!Files.isRegularFile(file) || file.getFileName() == null) {
+                        continue;
+                    }
+                    String fileName = file.getFileName().toString();
+                    String lower = fileName.toLowerCase(Locale.ROOT);
+                    if (!lower.endsWith(".json") || lower.endsWith(".tmp.json")) {
+                        continue;
+                    }
+
+                    String fileDim = inferDimensionFromFilename(lower);
+                    if (!fileDim.equals(activeDim)) {
+                        continue;
+                    }
+
+                    String content = readFileWithRetry(file);
+                    if (content == null || content.isBlank()) {
+                        continue;
+                    }
+
+                    try {
+                        JsonElement rootEl = JsonParser.parseString(content);
+                        if (rootEl.isJsonObject()) {
+                            parseWWaypointsDimensionFile(rootEl.getAsJsonObject(), fileDim, results);
+                        }
+                    } catch (Exception e) {
+                        LOGGER.warn("[{}] Failed to parse JSON file {}: {}", LOG_NAME, file, e.getMessage());
+                    }
+                }
+            } catch (IOException e) {
+                LOGGER.warn("[{}] Failed to read world directory {}: {}", LOG_NAME, worldDir, e.getMessage());
             }
         }
 
         return results;
+    }
+
+    /**
+     * Converts a wWaypoints dimension filename into a Minecraft dimension ID.
+     * Examples:
+     * - "minecraft_overworld.json" / "overworld.json" -> "minecraft:overworld"
+     * - "minecraft_the_nether.json" / "nether.json"   -> "minecraft:the_nether"
+     * - "minecraft_the_end.json" / "end.json"         -> "minecraft:the_end"
+     */
+    private static String inferDimensionFromFilename(String lowerFileName) {
+        String base = lowerFileName.endsWith(".json")
+                ? lowerFileName.substring(0, lowerFileName.length() - 5)
+                : lowerFileName;
+        if (base.equals("overworld") || base.equals("minecraft_overworld")) {
+            return "minecraft:overworld";
+        }
+        if (base.equals("nether") || base.equals("the_nether") || base.equals("minecraft_the_nether")) {
+            return "minecraft:the_nether";
+        }
+        if (base.equals("end") || base.equals("the_end") || base.equals("minecraft_the_end")) {
+            return "minecraft:the_end";
+        }
+        int underscoreIdx = base.indexOf('_');
+        if (underscoreIdx > 0 && underscoreIdx < base.length() - 1) {
+            return base.substring(0, underscoreIdx) + ":" + base.substring(underscoreIdx + 1);
+        }
+        return normalizeDimension(base);
+    }
+
+    /**
+     * Parses the wWaypoints v11 schema ("schema": "wwaypoints.dimension"):
+     * - "items": [ { "type": "waypoint", "name": "...", "pos": [x, y, z], "color": {h,s,v}, "display": {hidden} } ]
+     * - "v11Clumps": [ { "type": "clump", "name": "...", "pos": [x, y, z], "color": {h,s,v}, "display": {hidden} } ]
+     */
+    private void parseWWaypointsDimensionFile(JsonObject root, String dimension, List<ParsedWaypoint> out) {
+        if (root.has("items") && root.get("items").isJsonArray()) {
+            parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", out);
+        }
+        if (INCLUDE_CLUMPS && root.has("v11Clumps") && root.get("v11Clumps").isJsonArray()) {
+            parseItemArray(root.getAsJsonArray("v11Clumps"), dimension, "Clump", out);
+        }
+    }
+
+    private void parseItemArray(JsonArray arr, String dimension, String defaultKind, List<ParsedWaypoint> out) {
+        for (JsonElement element : arr) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject obj = element.getAsJsonObject();
+
+            // Recurse into nested groups/folders inside "items"
+            if (obj.has("items") && obj.get("items").isJsonArray()) {
+                parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, out);
+            }
+            if (obj.has("children") && obj.get("children").isJsonArray()) {
+                parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, out);
+            }
+
+            String type = safeGetString(obj, "type");
+            if (type != null && !type.equalsIgnoreCase("waypoint") && !(INCLUDE_CLUMPS && type.equalsIgnoreCase("clump"))) {
+                continue;
+            }
+
+            int[] coords = extractCoords(obj);
+            if (coords == null) {
+                continue;
+            }
+
+            int x = coords[0];
+            int y = coords[1];
+            int z = coords[2];
+
+            String rawName = safeGetString(obj, "name");
+            if (rawName == null || rawName.isBlank()) {
+                String labelPrefix = (type != null && type.equalsIgnoreCase("clump")) ? "Clump" : defaultKind;
+                rawName = labelPrefix + " (" + x + ", " + z + ")";
+            } else {
+                rawName = rawName.trim();
+            }
+
+            boolean enabled = true;
+            if (obj.has("display") && obj.get("display").isJsonObject()) {
+                JsonObject display = obj.getAsJsonObject("display");
+                if (display.has("hidden") && display.get("hidden").isJsonPrimitive()) {
+                    enabled = !display.get("hidden").getAsBoolean();
+                }
+            }
+
+            int colorIndex = parseColorIndex(obj, DEFAULT_XAERO_COLOR);
+            out.add(new ParsedWaypoint(rawName, x, y, z, dimension, colorIndex, enabled));
+        }
+    }
+
+    /**
+     * Reads coordinates from the "pos": [x, y, z] array (wWaypoints v11)
+     * with fallback support for direct x/y/z object fields.
+     */
+    private static int[] extractCoords(JsonObject obj) {
+        if (obj.has("pos") && obj.get("pos").isJsonArray()) {
+            JsonArray pos = obj.getAsJsonArray("pos");
+            if (pos.size() >= 3) {
+                try {
+                    return new int[]{
+                            (int) Math.round(pos.get(0).getAsDouble()),
+                            (int) Math.round(pos.get(1).getAsDouble()),
+                            (int) Math.round(pos.get(2).getAsDouble())
+                    };
+                } catch (Exception ignored) {
+                    return null;
+                }
+            }
+        }
+        if (obj.has("x") && obj.has("z")) {
+            try {
+                int x = (int) Math.round(obj.get("x").getAsDouble());
+                int y = obj.has("y") ? (int) Math.round(obj.get("y").getAsDouble()) : 64;
+                int z = (int) Math.round(obj.get("z").getAsDouble());
+                return new int[]{x, y, z};
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Converts wWaypoints HSV colors ({ "h": 0..360, "s": 0..1, "v": 0..1 })
+     * to the nearest Xaero palette index (0-15).
+     */
+    private static int parseColorIndex(JsonObject obj, int fallback) {
+        if (!obj.has("color") || obj.get("color").isJsonNull()) {
+            return fallback;
+        }
+        JsonElement el = obj.get("color");
+        try {
+            if (el.isJsonObject()) {
+                JsonObject c = el.getAsJsonObject();
+                if (c.has("h") && c.has("s") && c.has("v")) {
+                    float h = c.get("h").getAsFloat();
+                    float s = c.get("s").getAsFloat();
+                    float v = c.get("v").getAsFloat();
+                    int[] rgb = hsvToRgb(h, s, v);
+                    return nearestXaeroColor(rgb[0], rgb[1], rgb[2]);
+                }
+            } else if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+                int idx = el.getAsInt();
+                if (idx >= 0 && idx <= 15) {
+                    return idx;
+                }
+                int r = (idx >> 16) & 0xFF;
+                int g = (idx >> 8) & 0xFF;
+                int b = idx & 0xFF;
+                return nearestXaeroColor(r, g, b);
+            }
+        } catch (Exception ignored) {
+            // Fall back to default color
+        }
+        return fallback;
+    }
+
+    private static int[] hsvToRgb(float hDeg, float s, float v) {
+        float h = ((hDeg % 360f) + 360f) % 360f;
+        float c = v * s;
+        float x = c * (1f - Math.abs((h / 60f) % 2f - 1f));
+        float m = v - c;
+        float r1, g1, b1;
+        if (h < 60f) {
+            r1 = c; g1 = x; b1 = 0f;
+        } else if (h < 120f) {
+            r1 = x; g1 = c; b1 = 0f;
+        } else if (h < 180f) {
+            r1 = 0f; g1 = c; b1 = x;
+        } else if (h < 240f) {
+            r1 = 0f; g1 = x; b1 = c;
+        } else if (h < 300f) {
+            r1 = x; g1 = 0f; b1 = c;
+        } else {
+            r1 = c; g1 = 0f; b1 = x;
+        }
+        return new int[]{
+                Math.round((r1 + m) * 255f),
+                Math.round((g1 + m) * 255f),
+                Math.round((b1 + m) * 255f)
+        };
+    }
+
+    private static int nearestXaeroColor(int r, int g, int b) {
+        int bestIdx = DEFAULT_XAERO_COLOR;
+        int bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < XAERO_PALETTE_RGB.length; i++) {
+            int dr = r - XAERO_PALETTE_RGB[i][0];
+            int dg = g - XAERO_PALETTE_RGB[i][1];
+            int db = b - XAERO_PALETTE_RGB[i][2];
+            int dist = dr * dr + dg * dg + db * db;
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
     }
 
     private String readFileWithRetry(Path file) {
@@ -398,8 +680,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 return Files.readString(file, StandardCharsets.UTF_8);
             } catch (IOException e) {
                 if (attempt == MAX_READ_RETRIES) {
-                    LOGGER.warn("[{}] Nie udało się odczytać pliku {} po {} próbach: {}",
-                            MOD_ID, file, MAX_READ_RETRIES, e.getMessage());
+                    LOGGER.warn("[{}] Failed to read file {} after {} attempts: {}",
+                            LOG_NAME, file, MAX_READ_RETRIES, e.getMessage());
                     return null;
                 }
                 try {
@@ -414,162 +696,41 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     }
 
     /**
-     * Elastyczny parser obsługujący 3 typowe struktury JSON:
-     * A) Tablica główna: [ { "name": "Baza", "x": 100, "y": 64, "z": -50, "dimension": "minecraft:overworld" } ]
-     * B) Obiekt z tablicą: { "waypoints": [ ... ] }  (klucz konfigurowalny w JSON_ARRAY_KEYS)
-     * C) Mapa wymiarów: { "minecraft:overworld": [ ... ], "minecraft:the_nether": [ ... ] }
-     *
-     * Po sprawdzeniu rzeczywistego pliku zapisu modu wWaypoints dostosuj stałe KEY_* na górze klasy.
+     * Synchronizes parsed waypoints with the active Xaero's Minimap session.
+     * Must only be called on the main client thread.
      */
-    private void extractWaypoints(JsonElement element, String fallbackDimension, List<ParsedWaypoint> out) {
-        if (element == null || element.isJsonNull()) {
-            return;
-        }
-
-        if (element.isJsonArray()) {
-            JsonArray arr = element.getAsJsonArray();
-            for (JsonElement item : arr) {
-                if (item.isJsonObject()) {
-                    ParsedWaypoint wp = parseWaypointObject(item.getAsJsonObject(), fallbackDimension);
-                    if (wp != null) {
-                        out.add(wp);
-                    }
-                }
-            }
-            return;
-        }
-
-        if (element.isJsonObject()) {
-            JsonObject obj = element.getAsJsonObject();
-
-            if (looksLikeWaypoint(obj)) {
-                ParsedWaypoint wp = parseWaypointObject(obj, fallbackDimension);
-                if (wp != null) {
-                    out.add(wp);
-                }
-                return;
-            }
-
-            boolean matchedKnownKey = false;
-            for (String key : JSON_ARRAY_KEYS) {
-                if (obj.has(key) && obj.get(key).isJsonArray()) {
-                    extractWaypoints(obj.get(key), fallbackDimension, out);
-                    matchedKnownKey = true;
-                }
-            }
-            if (matchedKnownKey) {
-                return;
-            }
-
-            for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
-                String key = entry.getKey();
-                JsonElement value = entry.getValue();
-                String inferredDim = looksLikeDimensionKey(key) ? normalizeDimension(key) : fallbackDimension;
-                extractWaypoints(value, inferredDim, out);
-            }
-        }
-    }
-
-    private boolean looksLikeWaypoint(JsonObject obj) {
-        boolean hasDirectCoords = obj.has(KEY_X) && obj.has(KEY_Z);
-        boolean hasNestedPos = (obj.has("pos") && obj.get("pos").isJsonObject())
-                || (obj.has("coords") && obj.get("coords").isJsonObject())
-                || (obj.has("position") && obj.get("position").isJsonObject());
-        return hasDirectCoords || hasNestedPos;
-    }
-
-    private ParsedWaypoint parseWaypointObject(JsonObject obj, String fallbackDimension) {
-        try {
-            boolean enabled = !obj.has(KEY_ENABLED) || safeGetBoolean(obj, KEY_ENABLED, true);
-
-            JsonObject coordSource = obj;
-            if (!obj.has(KEY_X) || !obj.has(KEY_Z)) {
-                for (String nested : new String[]{"pos", "coords", "position"}) {
-                    if (obj.has(nested) && obj.get(nested).isJsonObject()) {
-                        coordSource = obj.getAsJsonObject(nested);
-                        break;
-                    }
-                }
-            }
-
-            if (!coordSource.has(KEY_X) || !coordSource.has(KEY_Z)) {
-                return null;
-            }
-
-            int x = (int) Math.round(coordSource.get(KEY_X).getAsDouble());
-            int y = coordSource.has(KEY_Y) ? (int) Math.round(coordSource.get(KEY_Y).getAsDouble()) : 64;
-            int z = (int) Math.round(coordSource.get(KEY_Z).getAsDouble());
-
-            String rawName = safeGetString(obj, KEY_NAME);
-            if (rawName == null || rawName.isBlank()) {
-                rawName = safeGetString(obj, "label");
-            }
-            if (rawName == null || rawName.isBlank()) {
-                rawName = safeGetString(obj, "title");
-            }
-            if (rawName == null || rawName.isBlank()) {
-                rawName = "Punkt (" + x + ", " + z + ")";
-            }
-
-            String rawDim = safeGetString(obj, KEY_DIMENSION);
-            if (rawDim == null || rawDim.isBlank()) {
-                rawDim = safeGetString(obj, "world");
-            }
-            String dimension = (rawDim != null && !rawDim.isBlank())
-                    ? normalizeDimension(rawDim)
-                    : fallbackDimension;
-
-            int colorIndex = parseColorIndex(obj, DEFAULT_XAERO_COLOR);
-
-            return new ParsedWaypoint(rawName.trim(), x, y, z, dimension, colorIndex, enabled);
-        } catch (Exception e) {
-            LOGGER.debug("[{}] Nie udało się sparsować pojedynczego waypointu {}: {}", MOD_ID, obj, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * Synchronizuje sparsowaną listę waypointów z aktywną sesją Xaero's Minimap.
-     * Ponieważ Xaero's World Map współdzieli ten sam plik i model danych (WaypointWorld / WaypointSet),
-     * wywołanie saveWaypoints() odświeża punkty jednocześnie na minimapie oraz na pełnoekranowej mapie świata.
-     *
-     * TA METODA MUSI BYĆ WYWOŁYWANA WYŁĄCZNIE NA GŁÓWNYM WĄTKU KLIENTA!
-     */
-    private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String reason) {
+    private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null) {
-            LOGGER.debug("[{}] Pominięto synchronizację ({}) — gracz nie jest w świecie.", MOD_ID, reason);
             return;
         }
 
         try {
             MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
             if (session == null) {
-                LOGGER.debug("[{}] Brak aktywnej sesji MinimapSession.", MOD_ID);
+                LOGGER.debug("[{}] No active MinimapSession.", LOG_NAME);
                 return;
             }
 
             MinimapWorldManager worldManager = session.getWorldManager();
             if (worldManager == null) {
-                LOGGER.debug("[{}] Brak instancji MinimapWorldManager.", MOD_ID);
+                LOGGER.debug("[{}] MinimapWorldManager is not available.", LOG_NAME);
                 return;
             }
 
             MinimapWorld currentWorld = worldManager.getCurrentWorld();
             if (currentWorld == null) {
-                LOGGER.debug("[{}] Brak aktywnego MinimapWorld w Xaero.", MOD_ID);
+                LOGGER.debug("[{}] No active MinimapWorld in Xaero.", LOG_NAME);
                 return;
             }
 
             WaypointSet currentSet = currentWorld.getCurrentWaypointSet();
             if (currentSet == null) {
-                LOGGER.warn("[{}] Aktywny MinimapWorld nie posiada wybranego WaypointSet.", MOD_ID);
+                LOGGER.warn("[{}] Active MinimapWorld has no selected WaypointSet.", LOG_NAME);
                 return;
             }
 
-            String activeDim = normalizeDimension(client.world.getRegistryKey().getValue().toString());
-
-            // 1. Usuń WYŁĄCZNIE poprzednie waypointy zsynchronizowane przez ten mod (prefiks "[wWP] ")
+            // 1. Remove ONLY waypoints previously added by this mod (prefix "[wWP] ")
             List<Waypoint> toRemove = new ArrayList<>();
             for (Waypoint existing : currentSet.getWaypoints()) {
                 if (existing != null && existing.getName() != null && existing.getName().startsWith(WAYPOINT_PREFIX)) {
@@ -581,7 +742,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             }
             int removedCount = toRemove.size();
 
-            // 2. Dodaj aktualne waypointy z wWaypoints należące do bieżącego wymiaru
+            // 2. Add current wWaypoints entries for the active world and dimension
             int addedCount = 0;
             for (ParsedWaypoint wp : incomingWaypoints) {
                 if (!wp.dimension().equals(activeDim)) {
@@ -606,40 +767,37 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 addedCount++;
             }
 
-            // 3. Wymuś zapis na dysku metodą Xaero, aby natychmiast odświeżyć Minimapę i World Map
+            // 3. Persist to disk so both Xaero's Minimap and Xaero's World Map refresh immediately
             MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
             if (worldManagerIO != null) {
                 worldManagerIO.saveWorld(currentWorld);
             }
 
-            LOGGER.info("[{}] Zsynchronizowano ({}) dla {}: usunięto {}, dodano {}.",
-                    MOD_ID, reason, activeDim, removedCount, addedCount);
+            LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
+                    LOG_NAME, reason, worldLabel, activeDim, removedCount, addedCount);
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
-            LOGGER.error("[{}] Niezgodność wersji API Xaero's Minimap! Zweryfikuj sygnatury metod dla {}: {}",
-                    MOD_ID, "25.3.2_Fabric_1.21.11", e.getMessage());
+            LOGGER.error("[{}] Xaero's Minimap API mismatch: {}", LOG_NAME, e.getMessage());
         } catch (Exception e) {
-            LOGGER.error("[{}] Nieoczekiwany błąd podczas synchronizacji z Xaero: {}", MOD_ID, e.getMessage(), e);
+            LOGGER.error("[{}] Unexpected error while syncing with Xaero: {}", LOG_NAME, e.getMessage(), e);
         }
     }
 
     private static String buildInitials(String rawName) {
         String clean = rawName.trim();
         if (clean.isEmpty()) {
-            return "W";
+            return "WP";
+        }
+        if (clean.startsWith("Waypoint ")) {
+            return "WP";
+        }
+        if (clean.startsWith("Clump ")) {
+            return "CL";
         }
         String[] parts = clean.split("\\s+");
         if (parts.length >= 2) {
             return ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase(Locale.ROOT);
         }
         return clean.substring(0, Math.min(2, clean.length())).toUpperCase(Locale.ROOT);
-    }
-
-    private static boolean looksLikeDimensionKey(String key) {
-        String lower = key.toLowerCase(Locale.ROOT);
-        return lower.contains("overworld")
-                || lower.contains("nether")
-                || lower.contains("the_end")
-                || lower.contains(":");
     }
 
     private static String normalizeDimension(String dim) {
@@ -653,26 +811,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         if (lower.equals("end") || lower.equals("the_end") || lower.equals("dim1")) {
             return "minecraft:the_end";
         }
-        if (!lower.contains(":")) {
-            return "minecraft:" + lower;
-        }
-        return lower;
-    }
-
-    private static int parseColorIndex(JsonObject obj, int fallback) {
-        if (!obj.has(KEY_COLOR) || obj.get(KEY_COLOR).isJsonNull()) {
-            return fallback;
-        }
-        JsonElement el = obj.get(KEY_COLOR);
-        try {
-            if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
-                int idx = el.getAsInt();
-                return (idx >= 0 && idx <= 15) ? idx : fallback;
-            }
-        } catch (Exception ignored) {
-            // Jeśli kolor jest zapisany jako hex, używamy domyślnego indeksu Xaero
-        }
-        return fallback;
+        return lower.contains(":") ? lower : "minecraft:" + lower;
     }
 
     private static String safeGetString(JsonObject obj, String key) {
@@ -682,18 +821,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         return null;
     }
 
-    private static boolean safeGetBoolean(JsonObject obj, String key, boolean fallback) {
-        if (obj.has(key) && obj.get(key).isJsonPrimitive()) {
-            try {
-                return obj.get(key).getAsBoolean();
-            } catch (Exception ignored) {
-                return fallback;
-            }
-        }
-        return fallback;
-    }
+    private record WorldTarget(String label, List<Path> directories) {}
 
-    /** Niezmienny rekord reprezentujący pojedynczy waypoint odczytany z pliku wWaypoints. */
     private record ParsedWaypoint(
             String name,
             int x,
