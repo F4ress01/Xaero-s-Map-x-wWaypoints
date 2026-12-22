@@ -728,3 +728,4 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             int colorIndex,
             boolean enabled
     ) {}
+}
