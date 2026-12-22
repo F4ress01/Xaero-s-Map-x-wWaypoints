@@ -10,11 +10,13 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.MinecraftClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import xaero.common.XaeroMinimapSession;
 import xaero.common.minimap.waypoints.Waypoint;
-import xaero.common.minimap.waypoints.WaypointSet;
-import xaero.common.minimap.waypoints.WaypointWorld;
-import xaero.common.minimap.waypoints.WaypointsManager;
+import xaero.hud.minimap.BuiltInHudModules;
+import xaero.hud.minimap.module.MinimapSession;
+import xaero.hud.minimap.waypoint.set.WaypointSet;
+import xaero.hud.minimap.world.MinimapWorld;
+import xaero.hud.minimap.world.MinimapWorldManager;
+import xaero.hud.minimap.world.io.MinimapWorldManagerIO;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -541,45 +543,43 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         }
 
         try {
-            // DO WERYFIKACJI W IDE: W nowszych buildach Xaero sesja bywa też dostępna przez
-            // BuiltInHudModules.MINIMAP.getCurrentSession() — zweryfikuj po imporcie JAR-a 25.3.2.
-            XaeroMinimapSession session = XaeroMinimapSession.getCurrentSession();
+            MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
             if (session == null) {
-                LOGGER.debug("[{}] Brak aktywnej sesji XaeroMinimapSession.", MOD_ID);
+                LOGGER.debug("[{}] Brak aktywnej sesji MinimapSession.", MOD_ID);
                 return;
             }
 
-            WaypointsManager waypointsManager = session.getWaypointsManager();
-            if (waypointsManager == null) {
-                LOGGER.debug("[{}] Brak instancji WaypointsManager.", MOD_ID);
+            MinimapWorldManager worldManager = session.getWorldManager();
+            if (worldManager == null) {
+                LOGGER.debug("[{}] Brak instancji MinimapWorldManager.", MOD_ID);
                 return;
             }
 
-            WaypointWorld currentWorld = waypointsManager.getCurrentWorld();
+            MinimapWorld currentWorld = worldManager.getCurrentWorld();
             if (currentWorld == null) {
-                LOGGER.debug("[{}] Brak aktywnego WaypointWorld w Xaero.", MOD_ID);
+                LOGGER.debug("[{}] Brak aktywnego MinimapWorld w Xaero.", MOD_ID);
                 return;
             }
 
-            WaypointSet currentSet = currentWorld.getCurrentSet();
+            WaypointSet currentSet = currentWorld.getCurrentWaypointSet();
             if (currentSet == null) {
-                LOGGER.warn("[{}] Aktywny WaypointWorld nie posiada wybranego WaypointSet.", MOD_ID);
+                LOGGER.warn("[{}] Aktywny MinimapWorld nie posiada wybranego WaypointSet.", MOD_ID);
                 return;
             }
 
             String activeDim = normalizeDimension(client.world.getRegistryKey().getValue().toString());
-            List<Waypoint> xaeroList = currentSet.getList();
 
             // 1. Usuń WYŁĄCZNIE poprzednie waypointy zsynchronizowane przez ten mod (prefiks "[wWP] ")
-            int removedCount = 0;
-            var iterator = xaeroList.iterator();
-            while (iterator.hasNext()) {
-                Waypoint existing = iterator.next();
+            List<Waypoint> toRemove = new ArrayList<>();
+            for (Waypoint existing : currentSet.getWaypoints()) {
                 if (existing != null && existing.getName() != null && existing.getName().startsWith(WAYPOINT_PREFIX)) {
-                    iterator.remove();
-                    removedCount++;
+                    toRemove.add(existing);
                 }
             }
+            for (Waypoint oldWp : toRemove) {
+                currentSet.remove(oldWp);
+            }
+            int removedCount = toRemove.size();
 
             // 2. Dodaj aktualne waypointy z wWaypoints należące do bieżącego wymiaru
             int addedCount = 0;
@@ -593,7 +593,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                         : WAYPOINT_PREFIX + wp.name();
                 String initials = buildInitials(wp.name());
 
-                // DO WERYFIKACJI W IDE: sygnatura konstruktora Waypoint(x, y, z, name, initials, color)
                 Waypoint xaeroWaypoint = new Waypoint(
                         wp.x(),
                         wp.y(),
@@ -603,13 +602,15 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                         wp.colorIndex()
                 );
                 xaeroWaypoint.setDisabled(!wp.enabled());
-                xaeroList.add(xaeroWaypoint);
+                currentSet.add(xaeroWaypoint);
                 addedCount++;
             }
 
             // 3. Wymuś zapis na dysku metodą Xaero, aby natychmiast odświeżyć Minimapę i World Map
-            // DO WERYFIKACJI W IDE: nazwa metody zapisu w Xaero 25.3.2_Fabric_1.21.11
-            waypointsManager.saveWaypoints(currentWorld);
+            MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
+            if (worldManagerIO != null) {
+                worldManagerIO.saveWorld(currentWorld);
+            }
 
             LOGGER.info("[{}] Zsynchronizowano ({}) dla {}: usunięto {}, dodano {}.",
                     MOD_ID, reason, activeDim, removedCount, addedCount);

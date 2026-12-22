@@ -29,6 +29,20 @@ jobs:
       - name: Build mod JAR
         run: gradle build --no-daemon --stacktrace
 
+      - name: Inspect Xaero API on failure
+        if: failure()
+        run: |
+          JAR=$(find "$HOME/.gradle/caches" .gradle -name '*xaero*' -name '*.jar' 2>/dev/null | head -n 1)
+          echo "Found Xaero JAR: $JAR"
+          if [ -n "$JAR" ]; then
+            javap -cp "$JAR" xaero.hud.minimap.BuiltInHudModules || true
+            javap -cp "$JAR" xaero.hud.minimap.module.MinimapSession || true
+            javap -cp "$JAR" xaero.hud.minimap.world.MinimapWorldManager || true
+            javap -cp "$JAR" xaero.hud.minimap.world.MinimapWorld || true
+            javap -cp "$JAR" xaero.hud.minimap.waypoint.set.WaypointSet || true
+            javap -cp "$JAR" xaero.hud.minimap.world.io.MinimapWorldManagerIO || true
+          fi
+
       - name: Upload built JAR artifact
         uses: actions/upload-artifact@v4
         with:
