@@ -115,7 +115,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         try {
             MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
             if (session != null && session.getWorldManager() != null) xaeroWorld = session.getWorldManager().getAutoWorld();
-        } catch (NoClassDefFoundError | NoSuchMethodError e) return; }
+        } catch (NoClassDefFoundError | NoSuchMethodError e) { return; }
 
         if (client.world == lastClientWorld && xaeroWorld == lastXaeroWorld) return;
 
@@ -148,7 +148,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
         if (watchService != null) {
             try { watchService.close(); } 
-            catch (IOException e) LOGGER.debug("[{}] Error closing WatchService: {}", LOG_NAME, e.getMessage());
+            catch (IOException e) { LOGGER.debug("[{}] Error closing WatchService: {}", LOG_NAME, e.getMessage()); }
         }
 
         if (watcherThread != null) watcherThread.interrupt();
@@ -230,7 +230,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
     private void registerAvailableRoot() {
         registerConfigDir();
-        if (worldsRoot != null && Files.isDirectory(worldsRoot)) registerRecursively(worldsRoot)
+        if (worldsRoot != null && Files.isDirectory(worldsRoot)) registerRecursively(worldsRoot);
     }
 
     private void registerConfigDir() {
@@ -515,7 +515,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                             (int) Math.round(pos.get(1).getAsDouble()),
                             (int) Math.round(pos.get(2).getAsDouble())
                     };
-                } catch (Exception ignored) return null;
+                } catch (Exception ignored) { return null; } 
             }
         }
         if (obj.has("x") && obj.has("z")) {
@@ -524,7 +524,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 int y = obj.has("y") ? (int) Math.round(obj.get("y").getAsDouble()) : 64;
                 int z = (int) Math.round(obj.get("z").getAsDouble());
                 return new int[]{x, y, z};
-            } catch (Exception ignored) return null;
+            } catch (Exception ignored) { return null; }
         }
         return null;
     }
@@ -562,12 +562,12 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         float x = c * (1f - Math.abs((h / 60f) % 2f - 1f));
         float m = v - c;
         float r1, g1, b1;
-        if (h < 60f) r1 = c; g1 = x; b1 = 0f;
-        else if (h < 120f) r1 = x; g1 = c; b1 = 0f;
-        else if (h < 180f) r1 = 0f; g1 = c; b1 = x;
-        else if (h < 240f) r1 = 0f; g1 = x; b1 = c;
-        else if (h < 300f) r1 = x; g1 = 0f; b1 = c;
-        else r1 = c; g1 = 0f; b1 = x;
+        if (h < 60f) { r1 = c; g1 = x; b1 = 0f; }
+        else if (h < 120f) { r1 = x; g1 = c; b1 = 0f; }
+        else if (h < 180f) { r1 = 0f; g1 = c; b1 = x; }
+        else if (h < 240f) { r1 = 0f; g1 = x; b1 = c; }
+        else if (h < 300f) { r1 = x; g1 = 0f; b1 = c; }
+        else { r1 = c; g1 = 0f; b1 = x; }
 
         return new int[]{
                 Math.round((r1 + m) * 255f),
