@@ -4,8 +4,6 @@
 
 A lightweight client-side bridge for **Minecraft Fabric (1.20 – 26.4)**. Create, edit, hide, or delete a waypoint in **wWaypoints** and it updates on Xaero's maps automatically within a second.
 
-> Looking for the full copy-paste Modrinth page description? See [`MODRINTH.md`](MODRINTH.md).
-
 ## Key Features
 
 - **Real-time automatic sync** — keeps Xaero's Minimap and Xaero's World Map up to date with wWaypoints.
@@ -23,7 +21,6 @@ The config file is generated automatically on first launch and reloads live when
 | Setting | Default | Description |
 | :--- | :---: | :--- |
 | `enabled` | `true` | Turn syncing on or off. |
-| `displayTarget` | `"both"` | `"both"`, `"xaeros"`, `"wwaypoints"`, or `"none"`. Controls whether synced markers are shown in Xaero.* |
 | `includeClumps` | `true` | Sync wWaypoints v11 clumps. |
 | `waypointPrefix` | `"[wWP] "` | Prefix used to identify synced markers in Xaero. |
 | `syncHiddenWaypoints` | `true` | If `true`, hidden wWaypoints entries are added to Xaero as disabled; if `false`, they are skipped. |
@@ -34,8 +31,6 @@ The config file is generated automatically on first launch and reloads live when
 | `debounceMillis` | `350` | Delay before syncing after file changes (`100–5000` ms). |
 | `removeSyncedWhenDisabled` | `true` | Remove synced markers from Xaero when disabled or filtered out. |
 | `logSyncSummary` | `true` | Print one short sync summary line in `latest.log`. |
-
-\* This mod never modifies wWaypoints's save files directly, so `"xaeros"` keeps markers active in Xaero while `"wwaypoints"` and `"none"` hide synced markers in Xaero. To hide wWaypoints's own 3D beacon, toggle visibility inside wWaypoints.
 
 ## Supported Versions
 

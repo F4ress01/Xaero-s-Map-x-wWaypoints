@@ -13,67 +13,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Pure Java configuration handler shared across all supported Minecraft versions (1.20 - 26.4).
- * Stored at: config/xaeros_map_x_wwaypoints.json
- * Automatically reloads whenever the file is modified on disk.
- */
 public final class BridgeConfig {
-
     public static final String FILE_NAME = "xaeros_map_x_wwaypoints.json";
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
-    public enum DisplayTarget {
-        BOTH("both"),
-        XAEROS("xaeros"),
-        WWAYPOINTS("wwaypoints"),
-        NONE("none");
-
-        private final String key;
-
-        DisplayTarget(String key) {
-            this.key = key;
-        }
-
-        public String key() {
-            return key;
-        }
-
-        public boolean shouldShowInXaero() {
-            return this == BOTH || this == XAEROS;
-        }
-
-        public static DisplayTarget fromString(String raw) {
-            if (raw == null) {
-                return BOTH;
-            }
-            switch (raw.trim().toLowerCase(Locale.ROOT)) {
-                case "xaeros":
-                case "xaero":
-                case "xaeros_only":
-                case "xaero_only":
-                    return XAEROS;
-                case "wwaypoints":
-                case "wwaypoints_only":
-                    return WWAYPOINTS;
-                case "none":
-                case "nowhere":
-                case "off":
-                    return NONE;
-                case "both":
-                default:
-                    return BOTH;
-            }
-        }
-    }
-
     private final boolean enabled;
-    private final DisplayTarget displayTarget;
     private final boolean includeClumps;
     private final String waypointPrefix;
     private final boolean syncHiddenWaypoints;
@@ -87,7 +35,6 @@ public final class BridgeConfig {
 
     private BridgeConfig(
             boolean enabled,
-            DisplayTarget displayTarget,
             boolean includeClumps,
             String waypointPrefix,
             boolean syncHiddenWaypoints,
@@ -100,7 +47,6 @@ public final class BridgeConfig {
             boolean logSyncSummary
     ) {
         this.enabled = enabled;
-        this.displayTarget = displayTarget;
         this.includeClumps = includeClumps;
         this.waypointPrefix = waypointPrefix;
         this.syncHiddenWaypoints = syncHiddenWaypoints;
@@ -116,7 +62,6 @@ public final class BridgeConfig {
     public static BridgeConfig defaults() {
         return new BridgeConfig(
                 true,
-                DisplayTarget.BOTH,
                 true,
                 "[wWP] ",
                 true,
@@ -150,11 +95,9 @@ public final class BridgeConfig {
             BridgeConfig def = defaults();
 
             boolean enabled = getBoolean(obj, "enabled", def.enabled);
-            DisplayTarget displayTarget = DisplayTarget.fromString(getString(obj, "displayTarget", def.displayTarget.key()));
             boolean includeClumps = getBoolean(obj, "includeClumps", def.includeClumps);
             String waypointPrefix = getString(obj, "waypointPrefix", def.waypointPrefix);
             if (waypointPrefix == null || waypointPrefix.isEmpty()) {
-                // Keep a non-empty prefix so manual Xaero waypoints are never deleted by accident.
                 logger.warn("[{}] Empty waypointPrefix is unsafe; falling back to '[wWP] '.", logName);
                 waypointPrefix = "[wWP] ";
             }
@@ -169,7 +112,6 @@ public final class BridgeConfig {
 
             return new BridgeConfig(
                     enabled,
-                    displayTarget,
                     includeClumps,
                     waypointPrefix,
                     syncHiddenWaypoints,
@@ -194,10 +136,7 @@ public final class BridgeConfig {
                 Files.createDirectories(parent);
             }
             JsonObject obj = new JsonObject();
-            obj.addProperty("_note_displayTarget",
-                    "Allowed values: 'both', 'xaeros', 'wwaypoints', 'none'. Note: this mod never modifies wWaypoints save files directly, so 'xaeros' syncs to Xaero while 'wwaypoints'/'none' stop showing synced markers in Xaero.");
             obj.addProperty("enabled", enabled);
-            obj.addProperty("displayTarget", displayTarget.key());
             obj.addProperty("includeClumps", includeClumps);
             obj.addProperty("waypointPrefix", waypointPrefix);
             obj.addProperty("syncHiddenWaypoints", syncHiddenWaypoints);
@@ -209,8 +148,6 @@ public final class BridgeConfig {
                 dims.add(d);
             }
             obj.add("allowedDimensions", dims);
-            obj.addProperty("_note_allowedDimensions",
-                    "Leave empty [] to sync all dimensions, or specify IDs like [\"minecraft:overworld\", \"minecraft:the_nether\"].");
             obj.addProperty("debounceMillis", debounceMillis);
             obj.addProperty("removeSyncedWhenDisabled", removeSyncedWhenDisabled);
             obj.addProperty("logSyncSummary", logSyncSummary);
@@ -236,10 +173,6 @@ public final class BridgeConfig {
 
     public boolean isEnabled() {
         return enabled;
-    }
-
-    public DisplayTarget getDisplayTarget() {
-        return displayTarget;
     }
 
     public boolean isIncludeClumps() {
@@ -280,18 +213,6 @@ public final class BridgeConfig {
 
     public boolean isLogSyncSummary() {
         return logSyncSummary;
-    }
-
-    public boolean shouldSyncToXaero() {
-        return enabled && displayTarget.shouldShowInXaero();
-    }
-
-    public String describeDisplayTarget() {
-        return displayTarget.key();
-    }
-
-    public static List<String> supportedDisplayTargets() {
-        return Arrays.asList("both", "xaeros", "wwaypoints", "none");
     }
 
     private static boolean getBoolean(JsonObject obj, String key, boolean fallback) {

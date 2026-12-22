@@ -3,7 +3,6 @@ plugins {
     id 'java'
 }
 
-// Load per-version settings from unobf/versions/<target_mc>.properties
 def targetMc = project.findProperty('target_mc')?.toString() ?: '26.1.2'
 def versionPropsFile = file("versions/${targetMc}.properties")
 if (!versionPropsFile.exists()) {
@@ -26,7 +25,6 @@ base {
     archivesName = project.archives_base_name
 }
 
-// Reuse shared config Java source and resources (fabric.mod.json, icon.png) from root project
 sourceSets {
     main {
         java {
@@ -61,7 +59,6 @@ dependencies {
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 
-    // Xaero's Minimap from Modrinth Maven (compile-only, not bundled)
     compileOnly "maven.modrinth:${xaeroModrinth}"
 }
 

@@ -48,11 +48,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Main client entrypoint for Xaero's Map x wWaypoints (unobfuscated Minecraft 26.x / Fabric).
- */
 public class XaerosMapXWWaypointsClient implements ClientModInitializer {
-
     public static final String MOD_ID = "xaeros_map_x_wwaypoints";
     public static final String LOG_NAME = "Xaero's Map x wWaypoints";
     private static final Logger LOGGER = LoggerFactory.getLogger(LOG_NAME);
@@ -234,7 +230,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 }
             }
         } catch (ClosedWatchServiceException ignored) {
-            // Normal shutdown when closing the game client
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
@@ -286,8 +281,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     ? Files.getLastModifiedTime(configFile).toMillis()
                     : -1L;
             if (!force && loaded.isLogSyncSummary()) {
-                LOGGER.info("[{}] Reloaded config (enabled={}, displayTarget={}).",
-                        LOG_NAME, loaded.isEnabled(), loaded.describeDisplayTarget());
+                LOGGER.info("[{}] Reloaded config (enabled={}).",
+                        LOG_NAME, loaded.isEnabled());
             }
         } catch (IOException e) {
             LOGGER.debug("[{}] Could not check config timestamp: {}", LOG_NAME, e.getMessage());
@@ -366,7 +361,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             String activeDim = normalizeDimension(client.level.dimension().identifier().toString());
 
             debounceExecutor.execute(() -> {
-                List<ParsedWaypoint> parsed = activeConfig.shouldSyncToXaero() && activeConfig.isDimensionAllowed(activeDim)
+                List<ParsedWaypoint> parsed = activeConfig.isEnabled() && activeConfig.isDimensionAllowed(activeDim)
                         ? collectWaypointsForWorld(target, activeDim, activeConfig)
                         : Collections.emptyList();
                 client.execute(() -> syncWithXaero(parsed, activeDim, target.label(), reason, activeConfig));
@@ -648,7 +643,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 return nearestXaeroColor(r, g, b);
             }
         } catch (Exception ignored) {
-            // Fall back to default color
         }
         return fallback;
     }
@@ -722,7 +716,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             return;
         }
 
-        boolean shouldAdd = cfg.shouldSyncToXaero() && cfg.isDimensionAllowed(activeDim);
+        boolean shouldAdd = cfg.isEnabled() && cfg.isDimensionAllowed(activeDim);
         if (!shouldAdd && !cfg.isRemoveSyncedWhenDisabled()) {
             return;
         }
@@ -803,8 +797,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             }
 
             if (cfg.isLogSyncSummary()) {
-                LOGGER.info("[{}] Synced ({}, displayTarget={}) [{} / {}]: removed {}, added {}.",
-                        LOG_NAME, reason, cfg.describeDisplayTarget(), worldLabel, activeDim, removedCount, addedCount);
+                LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
+                        LOG_NAME, reason, worldLabel, activeDim, removedCount, addedCount);
             }
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
             LOGGER.error("[{}] Xaero's Minimap API mismatch: {}", LOG_NAME, e.getMessage());

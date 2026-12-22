@@ -47,50 +47,34 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Main client entrypoint for Xaero's Map x wWaypoints (Minecraft 1.21.11 / Fabric).
- *
- * Matches the real wWaypoints v11 file format (schema: "wwaypoints.dimension"):
- * - Singleplayer: wwaypoints/Worlds/Singleplayer/<World>/minecraft_overworld.json (and other dimensions)
- * - Multiplayer:  wwaypoints/Worlds/Servers/<Server>/minecraft_overworld.json (plus legacy wwaypoints/Worlds/<Server>/)
- * - Ignores "backups/" and "config/" directories as well as ".bak" files.
- * - Parses the "items" array (recursively for nested groups/folders) and optionally "v11Clumps".
- * - Reads "pos": [x, y, z], HSV colors { "h", "s", "v" }, and visibility "display.hidden".
- * - Syncs only waypoints for the active world/server and dimension with the "[wWP] " prefix.
- */
 public class XaerosMapXWWaypointsClient implements ClientModInitializer {
-
     public static final String MOD_ID = "xaeros_map_x_wwaypoints";
     public static final String LOG_NAME = "Xaero's Map x wWaypoints";
     private static final Logger LOGGER = LoggerFactory.getLogger(LOG_NAME);
 
-    /** Fallback prefix when config is unavailable or invalid. */
     private static final String DEFAULT_WAYPOINT_PREFIX = "[wWP] ";
 
-    /** Fallback Xaero color index (0-15) when color data is missing. 10 = green. */
     private static final int DEFAULT_XAERO_COLOR = 10;
 
-    /** Maximum retry attempts when reading a locked or in-progress file. */
     private static final int MAX_READ_RETRIES = 3;
 
-    /** Xaero's 16-color RGB palette (indices 0-15) used for nearest-match HSV conversion. */
     private static final int[][] XAERO_PALETTE_RGB = new int[][]{
-            {0, 0, 0},       // 0  black
-            {0, 0, 170},     // 1  dark blue
-            {0, 170, 0},     // 2  dark green
-            {0, 170, 170},   // 3  dark aqua
-            {170, 0, 0},     // 4  dark red
-            {170, 0, 170},   // 5  dark purple
-            {255, 170, 0},   // 6  gold
-            {170, 170, 170}, // 7  gray
-            {85, 85, 85},    // 8  dark gray
-            {85, 85, 255},   // 9  blue
-            {85, 255, 85},   // 10 green
-            {85, 255, 255},  // 11 aqua
-            {255, 85, 85},   // 12 red
-            {255, 85, 255},  // 13 light purple
-            {255, 255, 85},  // 14 yellow
-            {255, 255, 255}  // 15 white
+            {0, 0, 0},
+            {0, 0, 170},
+            {0, 170, 0},
+            {0, 170, 170},
+            {170, 0, 0},
+            {170, 0, 170},
+            {255, 170, 0},
+            {170, 170, 170},
+            {85, 85, 85},
+            {85, 85, 255},
+            {85, 255, 85},
+            {85, 255, 255},
+            {255, 85, 85},
+            {255, 85, 255},
+            {255, 255, 85},
+            {255, 255, 255}
     };
 
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -123,11 +107,9 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
         startWatcherDaemon();
 
-        // Trigger initial sync as soon as the player joins a world or server
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) ->
                 scheduleFullSync("world join"));
 
-        // Shut down daemon threads cleanly when the client closes
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> stopWatcherDaemon());
     }
 
@@ -224,7 +206,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                         continue;
                     }
 
-                    // Ignore backups and wwaypoints/config subdirectories
                     if (isIgnoredPath(child)) {
                         continue;
                     }
@@ -251,7 +232,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 }
             }
         } catch (ClosedWatchServiceException ignored) {
-            // Normal shutdown when closing the game client
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
@@ -303,8 +283,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     ? Files.getLastModifiedTime(configFile).toMillis()
                     : -1L;
             if (!force && loaded.isLogSyncSummary()) {
-                LOGGER.info("[{}] Reloaded config (enabled={}, displayTarget={}).",
-                        LOG_NAME, loaded.isEnabled(), loaded.describeDisplayTarget());
+                LOGGER.info("[{}] Reloaded config (enabled={}).",
+                        LOG_NAME, loaded.isEnabled());
             }
         } catch (IOException e) {
             LOGGER.debug("[{}] Could not check config timestamp: {}", LOG_NAME, e.getMessage());
@@ -366,10 +346,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 this.config.getDebounceMillis(), TimeUnit.MILLISECONDS);
     }
 
-    /**
-     * Resolves the active world/server on the client thread, reads matching JSON files off-thread,
-     * and applies Xaero updates safely back on the main client thread.
-     */
     private void readAndDispatch(String reason) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null) {
@@ -387,7 +363,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             String activeDim = normalizeDimension(client.world.getRegistryKey().getValue().toString());
 
             debounceExecutor.execute(() -> {
-                List<ParsedWaypoint> parsed = activeConfig.shouldSyncToXaero() && activeConfig.isDimensionAllowed(activeDim)
+                List<ParsedWaypoint> parsed = activeConfig.isEnabled() && activeConfig.isDimensionAllowed(activeDim)
                         ? collectWaypointsForWorld(target, activeDim, activeConfig)
                         : Collections.emptyList();
                 client.execute(() -> syncWithXaero(parsed, activeDim, target.label(), reason, activeConfig));
@@ -425,7 +401,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 if (matched != null) {
                     candidateDirs.add(matched);
                 }
-                // Legacy/alternative layout: wwaypoints/Worlds/<server_address>/
                 Path legacyMatched = findMatchingSubdir(worldsRoot, address);
                 if (legacyMatched != null
                         && !legacyMatched.equals(serversRoot)
@@ -438,10 +413,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         return new WorldTarget(label, candidateDirs);
     }
 
-    /**
-     * Matches world/server folder names regardless of spaces, underscores, default port, or case.
-     * Examples: "New World" matches "New_World", and "smp.chsrv.pl:25565" matches "smp.chsrv.pl".
-     */
     private Path findMatchingSubdir(Path parentDir, String targetName) {
         if (!Files.isDirectory(parentDir) || targetName == null || targetName.isBlank()) {
             return null;
@@ -536,13 +507,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         return results;
     }
 
-    /**
-     * Converts a wWaypoints dimension filename into a Minecraft dimension ID.
-     * Examples:
-     * - "minecraft_overworld.json" / "overworld.json" -> "minecraft:overworld"
-     * - "minecraft_the_nether.json" / "nether.json"   -> "minecraft:the_nether"
-     * - "minecraft_the_end.json" / "end.json"         -> "minecraft:the_end"
-     */
     private static String inferDimensionFromFilename(String lowerFileName) {
         String base = lowerFileName.endsWith(".json")
                 ? lowerFileName.substring(0, lowerFileName.length() - 5)
@@ -563,11 +527,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         return normalizeDimension(base);
     }
 
-    /**
-     * Parses the wWaypoints v11 schema ("schema": "wwaypoints.dimension"):
-     * - "items": [ { "type": "waypoint", "name": "...", "pos": [x, y, z], "color": {h,s,v}, "display": {hidden} } ]
-     * - "v11Clumps": [ { "type": "clump", "name": "...", "pos": [x, y, z], "color": {h,s,v}, "display": {hidden} } ]
-     */
     private void parseWWaypointsDimensionFile(JsonObject root, String dimension, BridgeConfig cfg, List<ParsedWaypoint> out) {
         if (root.has("items") && root.get("items").isJsonArray()) {
             parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", cfg, out);
@@ -584,7 +543,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             }
             JsonObject obj = element.getAsJsonObject();
 
-            // Recurse into nested groups/folders inside "items"
             if (obj.has("items") && obj.get("items").isJsonArray()) {
                 parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, cfg, out);
             }
@@ -635,10 +593,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         }
     }
 
-    /**
-     * Reads coordinates from the "pos": [x, y, z] array (wWaypoints v11)
-     * with fallback support for direct x/y/z object fields.
-     */
     private static int[] extractCoords(JsonObject obj) {
         if (obj.has("pos") && obj.get("pos").isJsonArray()) {
             JsonArray pos = obj.getAsJsonArray("pos");
@@ -667,10 +621,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         return null;
     }
 
-    /**
-     * Converts wWaypoints HSV colors ({ "h": 0..360, "s": 0..1, "v": 0..1 })
-     * to the nearest Xaero palette index (0-15).
-     */
     private static int parseColorIndex(JsonObject obj, int fallback) {
         if (!obj.has("color") || obj.get("color").isJsonNull()) {
             return fallback;
@@ -697,7 +647,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 return nearestXaeroColor(r, g, b);
             }
         } catch (Exception ignored) {
-            // Fall back to default color
         }
         return fallback;
     }
@@ -765,17 +714,13 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         return null;
     }
 
-    /**
-     * Synchronizes parsed waypoints with the active Xaero's Minimap session.
-     * Must only be called on the main client thread.
-     */
     private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason, BridgeConfig cfg) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null) {
             return;
         }
 
-        boolean shouldAdd = cfg.shouldSyncToXaero() && cfg.isDimensionAllowed(activeDim);
+        boolean shouldAdd = cfg.isEnabled() && cfg.isDimensionAllowed(activeDim);
         if (!shouldAdd && !cfg.isRemoveSyncedWhenDisabled()) {
             return;
         }
@@ -808,7 +753,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 return;
             }
 
-            // 1. Remove ONLY waypoints previously added by this mod (current or previous prefix)
             List<Waypoint> toRemove = new ArrayList<>();
             for (Waypoint existing : currentSet.getWaypoints()) {
                 if (existing == null || existing.getName() == null) {
@@ -824,7 +768,6 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             }
             int removedCount = toRemove.size();
 
-            // 2. Add current wWaypoints entries when syncing to Xaero is enabled
             int addedCount = 0;
             if (shouldAdd) {
                 for (ParsedWaypoint wp : incomingWaypoints) {
@@ -852,15 +795,14 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             }
             this.lastAppliedPrefix = prefix;
 
-            // 3. Persist to disk so both Xaero's Minimap and Xaero's World Map refresh immediately
             MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
             if (worldManagerIO != null) {
                 worldManagerIO.saveWorld(currentWorld);
             }
 
             if (cfg.isLogSyncSummary()) {
-                LOGGER.info("[{}] Synced ({}, displayTarget={}) [{} / {}]: removed {}, added {}.",
-                        LOG_NAME, reason, cfg.describeDisplayTarget(), worldLabel, activeDim, removedCount, addedCount);
+                LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
+                        LOG_NAME, reason, worldLabel, activeDim, removedCount, addedCount);
             }
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
             LOGGER.error("[{}] Xaero's Minimap API mismatch: {}", LOG_NAME, e.getMessage());

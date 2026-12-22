@@ -10,9 +10,3 @@ out/
 # System / Logs
 .DS_Store
 *.log
-
-# Platform / Local workspace files
-.aistudio/
-node_modules/
-package.json
-metadata.json

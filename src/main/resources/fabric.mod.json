@@ -7,7 +7,10 @@
   "authors": [
     "F4ress"
   ],
-  "contact": {},
+  "contact": {
+    "sources": "https://github.com/F4ress01/Xaero-s-Map-x-wWaypoints",
+    "issues": "https://github.com/F4ress01/Xaero-s-Map-x-wWaypoints/issues"
+  },
   "license": "MIT",
   "icon": "assets/xaeros_map_x_wwaypoints/icon.png",
   "environment": "client",

@@ -3,7 +3,6 @@ plugins {
     id 'java'
 }
 
-// Load per-version settings from versions/<target_mc>.properties
 def targetMc = project.findProperty('target_mc')?.toString() ?: '1.21.11'
 def versionPropsFile = file("versions/${targetMc}.properties")
 if (!versionPropsFile.exists()) {
@@ -71,7 +70,6 @@ dependencies {
 
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 
-    // Xaero's Minimap from Modrinth Maven (compile-only, not bundled)
     modCompileOnly "maven.modrinth:${xaeroModrinth}"
 }
 

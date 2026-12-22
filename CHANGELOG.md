@@ -8,7 +8,6 @@
 - Added HSV-to-Xaero 16-color nearest matching and hidden waypoint state support.
 - Added configurable settings file (`config/xaeros_map_x_wwaypoints.json`) with live hot-reload, including:
   - `enabled` master toggle
-  - `displayTarget` (`both`, `xaeros`, `wwaypoints`, `none`)
   - `includeClumps`, `syncHiddenWaypoints`, `autoColorMatch`, `defaultColor`
   - `waypointPrefix`, `showCoordinatesInUnnamed`, `allowedDimensions`
   - `debounceMillis`, `removeSyncedWhenDisabled`, `logSyncSummary`
