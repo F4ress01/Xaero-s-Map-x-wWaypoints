@@ -36,6 +36,10 @@ sourceSets {
 }
 
 repositories {
+    maven {
+        name = "GoogleMavenCentralMirror"
+        url = "https://maven-central.storage-download.googleapis.com/maven2/"
+    }
     exclusiveContent {
         forRepository {
             maven {

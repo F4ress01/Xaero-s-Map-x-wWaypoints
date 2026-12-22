@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         mc_version:
           - '1.20'
@@ -50,7 +51,12 @@ jobs:
           gradle-version: '9.2.1'
 
       - name: Build mod JAR for MC ${{ matrix.mc_version }}
-        run: gradle build -Ptarget_mc=${{ matrix.mc_version }} --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            gradle build -Ptarget_mc=${{ matrix.mc_version }} --no-daemon && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
 
       - name: Upload built JAR artifact
         uses: actions/upload-artifact@v4
@@ -63,6 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         mc_version:
           - '26.1.2'
@@ -87,7 +94,12 @@ jobs:
 
       - name: Build mod JAR for MC ${{ matrix.mc_version }}
         working-directory: unobf
-        run: gradle build -Ptarget_mc=${{ matrix.mc_version }} --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            gradle build -Ptarget_mc=${{ matrix.mc_version }} --no-daemon && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
 
       - name: Upload built JAR artifact
         uses: actions/upload-artifact@v4
