@@ -1,0 +1,6 @@
+{
+  "name": "wWaypoints to Xaero Bridge Studio",
+  "description": "Generator i konfigurator klienckiego moda Fabric dla Minecraft 1.21.11 synchronizującego waypointy z wWaypoints na mapy Xaero's Minimap oraz Xaero's World Map.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

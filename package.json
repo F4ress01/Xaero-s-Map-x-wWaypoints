@@ -1,0 +1,9 @@
+{
+  "name": "xaeros-map-x-wwaypoints",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "echo 'Use Gradle (./gradlew build) to compile the Fabric mod JAR.'",
+    "lint": "echo 'No JS/TS sources to lint.'"
+  }
+}

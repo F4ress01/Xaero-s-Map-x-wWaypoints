@@ -1,0 +1,12 @@
+# Gradle & Java (Fabric Mod)
+.gradle/
+build/
+run/
+out/
+.idea/
+*.iml
+*.class
+
+# System / Logs
+.DS_Store
+*.log
