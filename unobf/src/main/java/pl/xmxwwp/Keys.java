@@ -24,6 +24,6 @@ final class Keys {
 
     private static KeyMapping create(String name) {
         return KeyMappingHelper.registerKeyMapping(
-                new KeyMapping(name, InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), KeyMapping.Category.MISC));
+                new KeyMapping(name, InputConstants.UNKNOWN.getValue(), KeyMapping.Category.MISC));
     }
 }
