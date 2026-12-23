@@ -10,5 +10,6 @@
   "option.xaeros_map_x_wwaypoints.syncHiddenWaypoints": "Sync hidden waypoints",
   "option.xaeros_map_x_wwaypoints.autoColorMatch": "Match colors",
   "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Coordinates in unnamed markers",
-  "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Hide key also hides wWaypoints"
+  "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Hide key also hides wWaypoints",
+  "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Hide wWaypoints markers in world (Xaero)"
 }

@@ -17,7 +17,8 @@ final class ConfigEditor {
             {"syncHiddenWaypoints", "true"},
             {"autoColorMatch", "true"},
             {"showCoordinatesInUnnamed", "true"},
-            {"hideKeyHidesAll", "false"}
+            {"hideKeyHidesAll", "false"},
+            {"hideSyncedInWorld", "true"}
     };
 
     static boolean get(String key, String fallback) {
@@ -27,7 +28,9 @@ final class ConfigEditor {
 
     static void toggle(String key, String fallback) {
         JsonObject root = read();
-        root.addProperty(key, !get(key, fallback));
+        boolean value = !get(key, fallback);
+        root.addProperty(key, value);
+        if (key.equals("hideSyncedInWorld")) InWorldFilter.setEnabled(value);
         try {
             Files.writeString(path(), new GsonBuilder().setPrettyPrinting().create().toJson(root));
         } catch (IOException e) {

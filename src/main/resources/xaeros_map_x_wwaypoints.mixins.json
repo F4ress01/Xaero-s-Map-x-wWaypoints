@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "pl.xmxwwp.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "WaypointWorldRenderReaderMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

@@ -35,6 +35,7 @@ The config file is generated automatically on first launch and reloads live when
 ## Keybinds & Settings Screen
 
 - **Sync now** and **Hide/show other waypoints**: unbound by default, set them in Controls.
+- `hideSyncedInWorld` (`true`): synced markers stay on the maps, Xaero does not draw them in-world.
 - `hideKeyHidesAll` (`false`): the hide key also hides synced markers.
 - `allowedGroups` (`[]`): sync only these wWaypoints groups.
 - With **Mod Menu** installed, the main toggles are available in-game.

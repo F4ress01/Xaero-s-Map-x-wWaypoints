@@ -34,6 +34,7 @@ public final class BridgeConfig {
     private final boolean logSyncSummary;
 
     private boolean hideKeyHidesAll;
+    private boolean hideSyncedInWorld = true;
     private List<String> allowedGroups = new ArrayList<>();
 
     private BridgeConfig(
@@ -128,6 +129,9 @@ public final class BridgeConfig {
             );
             loaded.hideKeyHidesAll = getBoolean(obj, "hideKeyHidesAll", false);
             loaded.allowedGroups = getStringList(obj, "allowedGroups");
+            loaded.hideSyncedInWorld = getBoolean(obj, "hideSyncedInWorld", true);
+            InWorldFilter.setEnabled(loaded.hideSyncedInWorld);
+            InWorldFilter.setPrefix(waypointPrefix);
             return loaded;
         } catch (Exception e) {
             logger.warn("[{}] Failed to read config {}: {} — using defaults.", logName, configFile, e.getMessage());
@@ -159,6 +163,7 @@ public final class BridgeConfig {
             obj.addProperty("logSyncSummary", logSyncSummary);
 
             obj.addProperty("hideKeyHidesAll", hideKeyHidesAll);
+            obj.addProperty("hideSyncedInWorld", hideSyncedInWorld);
             JsonArray groups = new JsonArray();
             for (String group : allowedGroups) groups.add(group);
             obj.add("allowedGroups", groups);
