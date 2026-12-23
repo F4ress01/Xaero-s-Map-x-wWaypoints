@@ -1,0 +1,14 @@
+{
+  "key.xaeros_map_x_wwaypoints.sync": "Sync wWaypoints now",
+  "key.xaeros_map_x_wwaypoints.hide": "Hide/show other waypoints",
+  "message.xaeros_map_x_wwaypoints.hidden": "Other waypoints hidden",
+  "message.xaeros_map_x_wwaypoints.shown": "Waypoints shown",
+  "message.xaeros_map_x_wwaypoints.synced": "Synced markers: %s",
+  "option.xaeros_map_x_wwaypoints.title": "Xaero's Map x wWaypoints",
+  "option.xaeros_map_x_wwaypoints.enabled": "Syncing",
+  "option.xaeros_map_x_wwaypoints.includeClumps": "Sync clumps",
+  "option.xaeros_map_x_wwaypoints.syncHiddenWaypoints": "Sync hidden waypoints",
+  "option.xaeros_map_x_wwaypoints.autoColorMatch": "Match colors",
+  "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Coordinates in unnamed markers",
+  "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Hide key also hides wWaypoints"
+}

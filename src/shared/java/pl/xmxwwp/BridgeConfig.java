@@ -33,6 +33,9 @@ public final class BridgeConfig {
     private final boolean removeSyncedWhenDisabled;
     private final boolean logSyncSummary;
 
+    private boolean hideKeyHidesAll;
+    private List<String> allowedGroups = new ArrayList<>();
+
     private BridgeConfig(
             boolean enabled,
             boolean includeClumps,
@@ -110,7 +113,7 @@ public final class BridgeConfig {
             boolean removeWhenDisabled = getBoolean(obj, "removeSyncedWhenDisabled", def.removeSyncedWhenDisabled);
             boolean logSummary = getBoolean(obj, "logSyncSummary", def.logSyncSummary);
 
-            return new BridgeConfig(
+            BridgeConfig loaded = new BridgeConfig(
                     enabled,
                     includeClumps,
                     waypointPrefix,
@@ -123,6 +126,9 @@ public final class BridgeConfig {
                     removeWhenDisabled,
                     logSummary
             );
+            loaded.hideKeyHidesAll = getBoolean(obj, "hideKeyHidesAll", false);
+            loaded.allowedGroups = getStringList(obj, "allowedGroups");
+            return loaded;
         } catch (Exception e) {
             logger.warn("[{}] Failed to read config {}: {} — using defaults.", logName, configFile, e.getMessage());
             return defaults();
@@ -152,6 +158,11 @@ public final class BridgeConfig {
             obj.addProperty("removeSyncedWhenDisabled", removeSyncedWhenDisabled);
             obj.addProperty("logSyncSummary", logSyncSummary);
 
+            obj.addProperty("hideKeyHidesAll", hideKeyHidesAll);
+            JsonArray groups = new JsonArray();
+            for (String group : allowedGroups) groups.add(group);
+            obj.add("allowedGroups", groups);
+
             Files.writeString(configFile, GSON.toJson(obj) + System.lineSeparator(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             logger.warn("[{}] Failed to write default config to {}: {}", logName, configFile, e.getMessage());
@@ -169,6 +180,18 @@ public final class BridgeConfig {
             }
         }
         return false;
+    }
+
+    public boolean isHideKeyHidesAll() {
+        return hideKeyHidesAll;
+    }
+
+    public boolean hasGroupFilter() {
+        return !allowedGroups.isEmpty();
+    }
+
+    public boolean isGroupAllowed(String name) {
+        return name != null && allowedGroups.stream().anyMatch(name.trim()::equalsIgnoreCase);
     }
 
     public boolean isEnabled() {

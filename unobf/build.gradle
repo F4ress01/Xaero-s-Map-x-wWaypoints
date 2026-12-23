@@ -60,6 +60,7 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 
     compileOnly "maven.modrinth:${xaeroModrinth}"
+    compileOnly "maven.modrinth:modmenu:18.0.0-alpha.8"
 }
 
 processResources {

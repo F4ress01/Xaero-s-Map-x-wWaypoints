@@ -91,6 +91,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
     private Object lastClientWorld;
     private Object lastXaeroWorld;
+    private Object lastXaeroSet;
+    private HiddenStore hidden;
 
     @Override
     public void onInitializeClient() {
@@ -107,6 +109,14 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     LOG_NAME, worldsRoot);
         }
 
+        this.hidden = new HiddenStore(runDir.resolve("config").resolve("xaeros_map_x_wwaypoints_hidden.json"));
+        Keys.register(
+                () -> scheduleFullSync("keybind"),
+                () -> {
+                    Keys.notify("message.xaeros_map_x_wwaypoints." + (hidden.toggle() ? "hidden" : "shown"));
+                    scheduleFullSync("visibility");
+                });
+
         startWatcherDaemon();
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) ->
@@ -119,22 +129,25 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
     private void syncOnWorldChange(Minecraft client) {
         Object xaeroWorld = null;
+        Object xaeroSet = null;
         try {
             MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
             if (session != null && session.getWorldManager() != null) {
-                xaeroWorld = session.getWorldManager().getAutoWorld();
+                MinimapWorld autoWorld = session.getWorldManager().getAutoWorld();
+                xaeroWorld = autoWorld;
+                if (autoWorld != null) xaeroSet = autoWorld.getCurrentWaypointSet();
             }
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
             return;
         }
-        if (client.level == lastClientWorld && xaeroWorld == lastXaeroWorld) {
-            return;
-        }
+
+        if (client.level == lastClientWorld && xaeroWorld == lastXaeroWorld && xaeroSet == lastXaeroSet) return;
+
         lastClientWorld = client.level;
         lastXaeroWorld = xaeroWorld;
-        if (client.level != null && xaeroWorld != null) {
-            scheduleFullSync("world change");
-        }
+        lastXaeroSet = xaeroSet;
+
+        if (client.level != null && xaeroWorld != null) scheduleFullSync("world change");
     }
 
     private void startWatcherDaemon() {
@@ -349,12 +362,12 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
         }
     }
 
-    private static boolean isIgnoredPath(Path path) {
-        for (Path part : path) {
+    private boolean isIgnoredPath(Path path) {
+        Path relative = worldsRoot != null && path.startsWith(worldsRoot) ? worldsRoot.relativize(path) : path.getFileName();
+        if (relative == null) return false;
+        for (Path part : relative) {
             String segment = part.toString().toLowerCase(Locale.ROOT);
-            if (segment.equals("backups") || segment.equals("config")) {
-                return true;
-            }
+            if (segment.equals("backups") || segment.equals("config")) return true;
         }
         return false;
     }
@@ -479,7 +492,7 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
     private static String normalizeKey(String raw) {
         return raw.trim()
                 .toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9.]+", "_")
+                .replaceAll("[^\\p{L}\\p{M}\\p{N}.]+", "_")
                 .replaceAll("^_+|_+$", "");
     }
 
@@ -551,14 +564,15 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
     private void parseWWaypointsDimensionFile(JsonObject root, String dimension, BridgeConfig cfg, List<ParsedWaypoint> out) {
         if (root.has("items") && root.get("items").isJsonArray()) {
-            parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", cfg, out);
+            parseItemArray(root.getAsJsonArray("items"), dimension, "Waypoint", cfg, out, false);
         }
         if (cfg.isIncludeClumps() && root.has("v11Clumps") && root.get("v11Clumps").isJsonArray()) {
-            parseItemArray(root.getAsJsonArray("v11Clumps"), dimension, "Clump", cfg, out);
+            parseItemArray(root.getAsJsonArray("v11Clumps"), dimension, "Clump", cfg, out, false);
         }
     }
 
-    private void parseItemArray(JsonArray arr, String dimension, String defaultKind, BridgeConfig cfg, List<ParsedWaypoint> out) {
+    private void parseItemArray(JsonArray arr, String dimension, String defaultKind, BridgeConfig cfg, List<ParsedWaypoint> out, boolean allowedByParent) {
+        boolean insideAllowed = !cfg.hasGroupFilter() || allowedByParent;
         for (JsonElement element : arr) {
             if (!element.isJsonObject()) {
                 continue;
@@ -566,16 +580,18 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             JsonObject obj = element.getAsJsonObject();
 
             if (obj.has("items") && obj.get("items").isJsonArray()) {
-                parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, cfg, out);
+                parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, cfg, out, insideAllowed || cfg.isGroupAllowed(safeGetString(obj, "name")));
             }
             if (obj.has("children") && obj.get("children").isJsonArray()) {
-                parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, cfg, out);
+                parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, cfg, out, insideAllowed || cfg.isGroupAllowed(safeGetString(obj, "name")));
             }
 
             String type = safeGetString(obj, "type");
             if (type != null && !type.equalsIgnoreCase("waypoint") && !(cfg.isIncludeClumps() && type.equalsIgnoreCase("clump"))) {
                 continue;
             }
+
+            if (!insideAllowed) continue;
 
             int[] coords = extractCoords(obj);
             if (coords == null) {
@@ -738,98 +754,55 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
 
     private void syncWithXaero(List<ParsedWaypoint> incomingWaypoints, String activeDim, String worldLabel, String reason, BridgeConfig cfg) {
         Minecraft client = Minecraft.getInstance();
-        if (client == null || client.level == null) {
-            return;
-        }
-
-        if (!normalizeDimension(client.level.dimension().identifier().toString()).equals(activeDim)) {
-            return;
-        }
+        if (client == null || client.level == null) return;
+        if (!normalizeDimension(client.level.dimension().identifier().toString()).equals(activeDim)) return;
 
         boolean shouldAdd = cfg.isEnabled() && cfg.isDimensionAllowed(activeDim);
-        if (!shouldAdd && !cfg.isRemoveSyncedWhenDisabled()) {
-            return;
-        }
-
+        boolean manageSynced = shouldAdd || cfg.isRemoveSyncedWhenDisabled();
+        boolean hideAll = hidden.isActive() && cfg.isHideKeyHidesAll();
         String prefix = cfg.getWaypointPrefix();
-        String previousPrefix = this.lastAppliedPrefix;
 
         try {
             MinimapSession session = BuiltInHudModules.MINIMAP.getCurrentSession();
-            if (session == null) {
-                LOGGER.debug("[{}] No active MinimapSession.", LOG_NAME);
-                return;
-            }
-
-            MinimapWorldManager worldManager = session.getWorldManager();
-            if (worldManager == null) {
-                LOGGER.debug("[{}] MinimapWorldManager is not available.", LOG_NAME);
-                return;
-            }
-
-            MinimapWorld currentWorld = worldManager.getAutoWorld();
-            if (currentWorld == null) {
-                LOGGER.debug("[{}] No active MinimapWorld in Xaero.", LOG_NAME);
-                return;
-            }
-
+            if (session == null || session.getWorldManager() == null) return;
+            MinimapWorld currentWorld = session.getWorldManager().getAutoWorld();
+            if (currentWorld == null) return;
             WaypointSet currentSet = currentWorld.getCurrentWaypointSet();
-            if (currentSet == null) {
-                LOGGER.warn("[{}] Active MinimapWorld has no selected WaypointSet.", LOG_NAME);
-                return;
-            }
+            if (currentSet == null) return;
 
-            List<Waypoint> toRemove = new ArrayList<>();
-            for (Waypoint existing : currentSet.getWaypoints()) {
-                if (existing == null || existing.getName() == null) {
-                    continue;
-                }
-                String name = existing.getName();
-                if (name.startsWith(prefix) || (previousPrefix != null && !previousPrefix.isEmpty() && name.startsWith(previousPrefix))) {
-                    toRemove.add(existing);
-                }
-            }
-            for (Waypoint oldWp : toRemove) {
-                currentSet.remove(oldWp);
-            }
-            int removedCount = toRemove.size();
-
-            int addedCount = 0;
+            List<Waypoint> desired = new ArrayList<>();
             if (shouldAdd) {
                 for (ParsedWaypoint wp : incomingWaypoints) {
-                    if (!wp.dimension().equals(activeDim)) {
-                        continue;
-                    }
-
-                    String displayName = wp.name().startsWith(prefix)
-                            ? wp.name()
-                            : prefix + wp.name();
-                    String initials = buildInitials(wp.name());
-
-                    Waypoint xaeroWaypoint = new Waypoint(
-                            wp.x(),
-                            wp.y(),
-                            wp.z(),
-                            displayName,
-                            initials,
-                            wp.colorIndex()
-                    );
-                    xaeroWaypoint.setDisabled(!wp.enabled());
-                    currentSet.add(xaeroWaypoint);
-                    addedCount++;
+                    if (!wp.dimension().equals(activeDim)) continue;
+                    String displayName = wp.name().startsWith(prefix) ? wp.name() : prefix + wp.name();
+                    Waypoint waypoint = new Waypoint(wp.x(), wp.y(), wp.z(), displayName, buildInitials(wp.name()), wp.colorIndex());
+                    waypoint.setDisabled(!wp.enabled() || hideAll);
+                    desired.add(waypoint);
                 }
             }
-            this.lastAppliedPrefix = prefix;
 
-            MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
-            if (worldManagerIO != null) {
-                worldManagerIO.saveWorld(currentWorld);
+            WaypointOps.SetView current = null;
+            List<WaypointOps.SetView> views = new ArrayList<>();
+            for (WaypointSet set : currentWorld.getIterableWaypointSets()) {
+                WaypointOps.SetView view = new WaypointOps.SetView(set.getWaypoints(), set::remove, set::add);
+                views.add(view);
+                if (set == currentSet) current = view;
             }
+            if (current == null) return;
 
-            if (cfg.isLogSyncSummary()) {
-                LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
-                        LOG_NAME, reason, worldLabel, activeDim, removedCount, addedCount);
+            WaypointOps.Result result = WaypointOps.apply(views, current, desired, manageSynced,
+                    prefix, this.lastAppliedPrefix, hidden, worldLabel + "|" + activeDim, hideAll);
+            if (manageSynced) this.lastAppliedPrefix = prefix;
+
+            if (result.changed()) {
+                MinimapWorldManagerIO worldManagerIO = session.getWorldManagerIO();
+                if (worldManagerIO != null) worldManagerIO.saveWorld(currentWorld);
+                if (cfg.isLogSyncSummary()) {
+                    LOGGER.info("[{}] Synced ({}) [{} / {}]: removed {}, added {}.",
+                            LOG_NAME, reason, worldLabel, activeDim, result.removed(), result.added());
+                }
             }
+            if (reason.equals("keybind")) Keys.notify("message.xaeros_map_x_wwaypoints.synced", desired.size());
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
             LOGGER.error("[{}] Xaero's Minimap API mismatch: {}", LOG_NAME, e.getMessage());
         } catch (Exception e) {

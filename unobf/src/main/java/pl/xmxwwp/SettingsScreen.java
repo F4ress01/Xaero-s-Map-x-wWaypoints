@@ -1,0 +1,39 @@
+package pl.xmxwwp;
+
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+final class SettingsScreen extends Screen {
+    private static final String PREFIX = "option.xaeros_map_x_wwaypoints.";
+    private final Screen parent;
+
+    SettingsScreen(Screen parent) {
+        super(Component.translatable(PREFIX + "title"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        int left = width / 2 - 130;
+        int y = 30;
+        for (String[] option : ConfigEditor.TOGGLES) {
+            addRenderableWidget(Button.builder(label(option), button -> {
+                ConfigEditor.toggle(option[0], option[1]);
+                button.setMessage(label(option));
+            }).bounds(left, y, 260, 20).build());
+            y += 24;
+        }
+        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose()).bounds(left, y + 8, 260, 20).build());
+    }
+
+    @Override
+    public void onClose() {
+        minecraft.setScreenAndShow(parent);
+    }
+
+    private static Component label(String[] option) {
+        String state = ConfigEditor.get(option[0], option[1]) ? "options.on" : "options.off";
+        return Component.translatable(PREFIX + option[0]).append(": ").append(Component.translatable(state));
+    }
+}

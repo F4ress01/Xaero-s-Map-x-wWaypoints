@@ -1,0 +1,14 @@
+{
+  "key.xaeros_map_x_wwaypoints.sync": "Synchronizuj wWaypoints",
+  "key.xaeros_map_x_wwaypoints.hide": "Ukryj/pokaż inne waypointy",
+  "message.xaeros_map_x_wwaypoints.hidden": "Ukryto inne waypointy",
+  "message.xaeros_map_x_wwaypoints.shown": "Pokazano waypointy",
+  "message.xaeros_map_x_wwaypoints.synced": "Zsynchronizowane markery: %s",
+  "option.xaeros_map_x_wwaypoints.title": "Xaero's Map x wWaypoints",
+  "option.xaeros_map_x_wwaypoints.enabled": "Synchronizacja",
+  "option.xaeros_map_x_wwaypoints.includeClumps": "Synchronizuj clumpy",
+  "option.xaeros_map_x_wwaypoints.syncHiddenWaypoints": "Synchronizuj ukryte",
+  "option.xaeros_map_x_wwaypoints.autoColorMatch": "Dopasuj kolory",
+  "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Koordynaty w nienazwanych",
+  "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Klawisz ukrywa też wWaypoints"
+}

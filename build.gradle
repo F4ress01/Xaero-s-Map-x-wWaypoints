@@ -20,11 +20,13 @@ def minLoaderVersion = versionProps.getProperty('min_loader_version') ?: '0.16.5
 def javaVersion = (versionProps.getProperty('java_version') ?: '21').toInteger()
 def apiFlavor = versionProps.getProperty('api_flavor') ?: 'hud'
 
+def keysDir = mcVersion in ['1.21.9', '1.21.10', '1.21.11'] ? 'src/keys-category/java' : 'src/keys-classic/java'
+
 if (apiFlavor == 'legacy') {
     sourceSets {
         main {
             java {
-                setSrcDirs(['src/legacy/java', 'src/shared/java'])
+                setSrcDirs(['src/legacy/java', 'src/shared/java', 'src/screen-yarn/java', keysDir])
             }
         }
     }
@@ -32,7 +34,7 @@ if (apiFlavor == 'legacy') {
     sourceSets {
         main {
             java {
-                setSrcDirs(['src/main/java', 'src/shared/java'])
+                setSrcDirs(['src/main/java', 'src/shared/java', 'src/screen-yarn/java', keysDir])
             }
         }
     }
@@ -71,6 +73,7 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 
     modCompileOnly "maven.modrinth:${xaeroModrinth}"
+    modCompileOnly "maven.modrinth:modmenu:7.2.2"
 }
 
 processResources {

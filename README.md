@@ -32,6 +32,13 @@ The config file is generated automatically on first launch and reloads live when
 | `removeSyncedWhenDisabled` | `true` | Remove synced markers from Xaero when disabled or filtered out. |
 | `logSyncSummary` | `true` | Print one short sync summary line in `latest.log`. |
 
+## Keybinds & Settings Screen
+
+- **Sync now** and **Hide/show other waypoints**: unbound by default, set them in Controls.
+- `hideKeyHidesAll` (`false`): the hide key also hides synced markers.
+- `allowedGroups` (`[]`): sync only these wWaypoints groups.
+- With **Mod Menu** installed, the main toggles are available in-game.
+
 ## Supported Versions
 
 Supports **all 24 Minecraft versions** where both **wWaypoints** and **Xaero's Minimap** are available on Fabric (`1.21.2` is the only gap because Xaero's Minimap was never released for it).
