@@ -11,5 +11,8 @@
   "option.xaeros_map_x_wwaypoints.autoColorMatch": "Dopasuj kolory",
   "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Koordynaty w nienazwanych",
   "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Klawisz ukrywa też wWaypoints",
-  "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Ukryj markery wWaypoints w świecie (Xaero)"
+  "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Ukryj markery wWaypoints w świecie (Xaero)",
+  "key.xaeros_map_x_wwaypoints.world": "Wł./wył. znaczniki Xaero w świecie",
+  "message.xaeros_map_x_wwaypoints.world_hidden": "Ukryto znaczniki Xaero w świecie",
+  "message.xaeros_map_x_wwaypoints.world_shown": "Pokazano znaczniki Xaero w świecie"
 }

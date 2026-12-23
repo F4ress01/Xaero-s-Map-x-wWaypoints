@@ -11,5 +11,8 @@
   "option.xaeros_map_x_wwaypoints.autoColorMatch": "Match colors",
   "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Coordinates in unnamed markers",
   "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Hide key also hides wWaypoints",
-  "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Hide wWaypoints markers in world (Xaero)"
+  "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Hide wWaypoints markers in world (Xaero)",
+  "key.xaeros_map_x_wwaypoints.world": "Toggle Xaero in-world markers",
+  "message.xaeros_map_x_wwaypoints.world_hidden": "Xaero in-world markers hidden",
+  "message.xaeros_map_x_wwaypoints.world_shown": "Xaero in-world markers shown"
 }

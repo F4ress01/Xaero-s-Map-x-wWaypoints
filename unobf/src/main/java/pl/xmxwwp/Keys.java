@@ -8,12 +8,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 final class Keys {
-    static void register(Runnable sync, Runnable toggleHidden) {
+    static void register(Runnable sync, Runnable toggleHidden, Runnable toggleInWorld) {
         KeyMapping syncKey = create("key.xaeros_map_x_wwaypoints.sync");
         KeyMapping hideKey = create("key.xaeros_map_x_wwaypoints.hide");
+        KeyMapping worldKey = create("key.xaeros_map_x_wwaypoints.world");
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (syncKey.consumeClick()) sync.run();
             while (hideKey.consumeClick()) toggleHidden.run();
+            while (worldKey.consumeClick()) toggleInWorld.run();
         });
     }
 

@@ -111,7 +111,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                 () -> {
                     Keys.notify("message.xaeros_map_x_wwaypoints." + (hidden.toggle() ? "hidden" : "shown"));
                     scheduleFullSync("visibility");
-                });
+                },
+                () -> Keys.notify("message.xaeros_map_x_wwaypoints." + (InWorldFilter.toggleAll() ? "world_hidden" : "world_shown")));
 
         startWatcherDaemon();
 

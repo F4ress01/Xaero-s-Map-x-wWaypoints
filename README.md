@@ -35,6 +35,7 @@ The config file is generated automatically on first launch and reloads live when
 ## Keybinds & Settings Screen
 
 - **Sync now** and **Hide/show other waypoints**: unbound by default, set them in Controls.
+- **Toggle Xaero in-world markers**: hides or shows every Xaero marker drawn in the world.
 - `hideSyncedInWorld` (`true`): synced markers stay on the maps, Xaero does not draw them in-world.
 - `hideKeyHidesAll` (`false`): the hide key also hides synced markers.
 - `allowedGroups` (`[]`): sync only these wWaypoints groups.
@@ -46,28 +47,28 @@ Supports **all 24 Minecraft versions** where both **wWaypoints** and **Xaero's M
 
 | Minecraft Version | Java | Mod File |
 | :--- | :---: | :--- |
-| **26.4 – 26.4.1** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.4.jar` |
-| **26.3** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.3.jar` |
-| **26.2** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.2.jar` |
-| **26.1 – 26.1.2** | 25 | `xaeros-map-x-wwaypoints-1.0.0+mc26.1.2.jar` |
-| **1.21.11** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.11.jar` |
-| **1.21.10** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.10.jar` |
-| **1.21.9** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.9.jar` |
-| **1.21.8** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.8.jar` |
-| **1.21.7** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.7.jar` |
-| **1.21.6** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.6.jar` |
-| **1.21.5** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.5.jar` |
-| **1.21.4** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.4.jar` |
-| **1.21.3** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.3.jar` |
-| **1.21.1** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.1.jar` |
-| **1.21** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.21.jar` |
-| **1.20.6** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.6.jar` |
-| **1.20.5** | 21 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.5.jar` |
-| **1.20.4** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.4.jar` |
-| **1.20.3** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.3.jar` |
-| **1.20.2** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.2.jar` |
-| **1.20.1** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.1.jar` |
-| **1.20** | 17 | `xaeros-map-x-wwaypoints-1.0.0+mc1.20.jar` |
+| **26.4 – 26.4.1** | 25 | `xaeros-map-x-wwaypoints-1.0.1+mc26.4.jar` |
+| **26.3** | 25 | `xaeros-map-x-wwaypoints-1.0.1+mc26.3.jar` |
+| **26.2** | 25 | `xaeros-map-x-wwaypoints-1.0.1+mc26.2.jar` |
+| **26.1 – 26.1.2** | 25 | `xaeros-map-x-wwaypoints-1.0.1+mc26.1.2.jar` |
+| **1.21.11** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.11.jar` |
+| **1.21.10** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.10.jar` |
+| **1.21.9** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.9.jar` |
+| **1.21.8** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.8.jar` |
+| **1.21.7** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.7.jar` |
+| **1.21.6** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.6.jar` |
+| **1.21.5** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.5.jar` |
+| **1.21.4** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.4.jar` |
+| **1.21.3** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.3.jar` |
+| **1.21.1** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.1.jar` |
+| **1.21** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.21.jar` |
+| **1.20.6** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.6.jar` |
+| **1.20.5** | 21 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.5.jar` |
+| **1.20.4** | 17 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.4.jar` |
+| **1.20.3** | 17 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.3.jar` |
+| **1.20.2** | 17 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.2.jar` |
+| **1.20.1** | 17 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.1.jar` |
+| **1.20** | 17 | `xaeros-map-x-wwaypoints-1.0.1+mc1.20.jar` |
 
 ## Requirements & Installation
 
