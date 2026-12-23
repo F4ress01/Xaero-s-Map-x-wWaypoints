@@ -7,7 +7,7 @@ A lightweight client-side bridge for **Minecraft Fabric (1.20 – 26.4)**. Creat
 ## Key Features
 
 - **Real-time automatic sync** — keeps Xaero's Minimap and Xaero's World Map up to date with wWaypoints.
-- **Safe with manual waypoints** — synced markers use the `[wWP] ` prefix (customizable), so your existing Xaero waypoints are never modified or deleted.
+- **Safe with manual waypoints** — synced markers use the `[wWP] ` prefix (customizable), so your existing Xaero waypoints are never deleted; only the hide key toggles their visibility.
 - **Separate worlds, servers & dimensions** — keeps singleplayer worlds, multiplayer servers, and dimensions isolated.
 - **Colors & hidden states** — matches wWaypoints HSV colors to the closest Xaero color and respects hidden markers.
 - **Clump support** — syncs wWaypoints v11 clumps alongside regular waypoints.
