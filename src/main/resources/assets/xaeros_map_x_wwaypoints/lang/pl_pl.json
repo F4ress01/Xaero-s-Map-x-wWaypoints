@@ -12,7 +12,10 @@
   "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Koordynaty w nienazwanych",
   "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Klawisz ukrywa też wWaypoints",
   "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Ukryj markery wWaypoints w świecie (Xaero)",
-  "key.xaeros_map_x_wwaypoints.world": "Wł./wył. znaczniki Xaero w świecie",
-  "message.xaeros_map_x_wwaypoints.world_hidden": "Ukryto znaczniki Xaero w świecie",
-  "message.xaeros_map_x_wwaypoints.world_shown": "Pokazano znaczniki Xaero w świecie"
+  "key.xaeros_map_x_wwaypoints.world": "Wł./wył. znaczniki w świecie",
+  "message.xaeros_map_x_wwaypoints.world_hidden": "Ukryto znaczniki w świecie",
+  "message.xaeros_map_x_wwaypoints.world_shown": "Pokazano znaczniki w świecie",
+  "option.xaeros_map_x_wwaypoints.groups": "Grupy",
+  "option.xaeros_map_x_wwaypoints.no_groups": "Wejdź do świata, aby wczytać grupy",
+  "option.xaeros_map_x_wwaypoints.groups_hint": "Przy filtrze waypointy bez grupy są pomijane"
 }

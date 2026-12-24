@@ -12,7 +12,10 @@
   "option.xaeros_map_x_wwaypoints.showCoordinatesInUnnamed": "Coordinates in unnamed markers",
   "option.xaeros_map_x_wwaypoints.hideKeyHidesAll": "Hide key also hides wWaypoints",
   "option.xaeros_map_x_wwaypoints.hideSyncedInWorld": "Hide wWaypoints markers in world (Xaero)",
-  "key.xaeros_map_x_wwaypoints.world": "Toggle Xaero in-world markers",
-  "message.xaeros_map_x_wwaypoints.world_hidden": "Xaero in-world markers hidden",
-  "message.xaeros_map_x_wwaypoints.world_shown": "Xaero in-world markers shown"
+  "key.xaeros_map_x_wwaypoints.world": "Toggle in-world markers",
+  "message.xaeros_map_x_wwaypoints.world_hidden": "In-world markers hidden",
+  "message.xaeros_map_x_wwaypoints.world_shown": "In-world markers shown",
+  "option.xaeros_map_x_wwaypoints.groups": "Groups",
+  "option.xaeros_map_x_wwaypoints.no_groups": "Join a world to load your groups",
+  "option.xaeros_map_x_wwaypoints.groups_hint": "When filtering, ungrouped waypoints are skipped"
 }

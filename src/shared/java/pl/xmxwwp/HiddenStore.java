@@ -16,6 +16,7 @@ final class HiddenStore {
     private final Path file;
     private final Set<String> keys = new HashSet<>();
     private boolean active;
+    private boolean worldHidden;
     private boolean dirty;
 
     HiddenStore(Path file) {
@@ -24,6 +25,7 @@ final class HiddenStore {
         try {
             JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
             active = root.get("active").getAsBoolean();
+            worldHidden = root.has("worldHidden") && root.get("worldHidden").getAsBoolean();
             for (JsonElement key : root.getAsJsonArray("keys")) keys.add(key.getAsString());
         } catch (Exception e) {
             LoggerFactory.getLogger("Xaero's Map x wWaypoints").warn("Could not read {}: {}", file, e.getMessage());
@@ -32,6 +34,17 @@ final class HiddenStore {
 
     boolean isActive() {
         return active;
+    }
+
+    boolean isWorldHidden() {
+        return worldHidden;
+    }
+
+    boolean toggleWorld() {
+        worldHidden = !worldHidden;
+        dirty = true;
+        save();
+        return worldHidden;
     }
 
     boolean toggle() {
@@ -55,6 +68,7 @@ final class HiddenStore {
         if (!dirty) return;
         JsonObject root = new JsonObject();
         root.addProperty("active", active);
+        root.addProperty("worldHidden", worldHidden);
         JsonArray array = new JsonArray();
         for (String key : keys) array.add(key);
         root.add("keys", array);

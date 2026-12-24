@@ -4,7 +4,8 @@
   "package": "pl.xmxwwp.mixin",
   "compatibilityLevel": "JAVA_17",
   "client": [
-    "WaypointWorldRenderReaderMixin"
+    "WaypointWorldRenderReaderMixin",
+    "WWaypointsLabelMixin"
   ],
   "injectors": {
     "defaultRequire": 0

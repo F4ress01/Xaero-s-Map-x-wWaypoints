@@ -112,13 +112,26 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
                     Keys.notify("message.xaeros_map_x_wwaypoints." + (hidden.toggle() ? "hidden" : "shown"));
                     scheduleFullSync("visibility");
                 },
-                () -> Keys.notify("message.xaeros_map_x_wwaypoints." + (InWorldFilter.toggleAll() ? "world_hidden" : "world_shown")));
+                () -> Keys.notify("message.xaeros_map_x_wwaypoints." + (toggleWorldMarkers() ? "world_hidden" : "world_shown")));
+        InWorldFilter.setAllHidden(hidden.isWorldHidden());
+        Menu.sync = () -> scheduleFullSync("keybind");
 
         startWatcherDaemon();
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> scheduleFullSync("world join"));
         ClientTickEvents.END_CLIENT_TICK.register(this::syncOnWorldChange);
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> stopWatcherDaemon());
+    }
+
+    private boolean toggleWorldMarkers() {
+        boolean value = hidden.toggleWorld();
+        InWorldFilter.setAllHidden(value);
+        return value;
+    }
+
+    private boolean seenAndAllowed(BridgeConfig cfg, String group) {
+        Menu.seeGroup(group);
+        return cfg.isGroupAllowed(group);
     }
 
     private void syncOnWorldChange(MinecraftClient client) {
@@ -491,8 +504,8 @@ public class XaerosMapXWWaypointsClient implements ClientModInitializer {
             if (!element.isJsonObject()) continue;
 
             JsonObject obj = element.getAsJsonObject();
-            if (obj.has("items") && obj.get("items").isJsonArray()) parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, cfg, out, insideAllowed || cfg.isGroupAllowed(safeGetString(obj, "name")));
-            if (obj.has("children") && obj.get("children").isJsonArray()) parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, cfg, out, insideAllowed || cfg.isGroupAllowed(safeGetString(obj, "name")));
+            if (obj.has("items") && obj.get("items").isJsonArray()) parseItemArray(obj.getAsJsonArray("items"), dimension, defaultKind, cfg, out, insideAllowed || seenAndAllowed(cfg, safeGetString(obj, "name")));
+            if (obj.has("children") && obj.get("children").isJsonArray()) parseItemArray(obj.getAsJsonArray("children"), dimension, defaultKind, cfg, out, insideAllowed || seenAndAllowed(cfg, safeGetString(obj, "name")));
 
             String type = safeGetString(obj, "type");
             if (type != null && !type.equalsIgnoreCase("waypoint") && !(cfg.isIncludeClumps() && type.equalsIgnoreCase("clump"))) continue;

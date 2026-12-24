@@ -6,8 +6,11 @@ public final class InWorldFilter {
 
     private static volatile boolean allHidden;
 
-    static boolean toggleAll() {
-        allHidden = !allHidden;
+    static void setAllHidden(boolean value) {
+        allHidden = value;
+    }
+
+    public static boolean isAllHidden() {
         return allHidden;
     }
 

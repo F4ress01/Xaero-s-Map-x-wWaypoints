@@ -2,8 +2,8 @@
 
 ## 1.0.1
 
-- Added keybinds: sync now, hide/show other waypoints, toggle Xaero in-world markers.
-- Added a settings screen (Mod Menu) and an `allowedGroups` filter.
+- Added keybinds: sync now, hide/show other waypoints, toggle in-world markers (Xaero and wWaypoints labels, remembered after restart).
+- Added a settings screen (Mod Menu) with group selection and a sync button, and an `allowedGroups` filter.
 - Added `hideSyncedInWorld` so synced markers are not drawn twice.
 - Markers are rewritten only when something changes, and follow the active waypoint set.
 - Fixed matching of non-Latin world names and of game folders containing `config` or `backups`.
